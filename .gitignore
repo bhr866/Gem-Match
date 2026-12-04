@@ -1,0 +1,12 @@
+build/
+*.exe
+*.o
+*.obj
+*.a
+*.dll
+# VSCode：共享配置要提交，只忽略本机生成的缓存
+.vscode/ipch/
+.vscode/*.log
+legacy/
+compile_commands.json
+CMakeUserPresets.json

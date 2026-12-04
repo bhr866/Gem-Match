@@ -1,0 +1,36 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "cmake: 配置 (debug)",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--preset", "debug"],
+      "problemMatcher": []
+    },
+    {
+      "label": "cmake: 编译 (debug)",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--build", "--preset", "debug"],
+      "problemMatcher": ["$gcc"],
+      "dependsOn": "cmake: 配置 (debug)",
+      "group": { "kind": "build", "isDefault": true }
+    },
+    {
+      "label": "cmake: 测试 (debug)",
+      "type": "shell",
+      "command": "ctest",
+      "args": ["--preset", "debug"],
+      "problemMatcher": [],
+      "group": { "kind": "test", "isDefault": true }
+    },
+    {
+      "label": "运行控制台版",
+      "type": "shell",
+      "command": "${workspaceFolder}/build/debug/spring5.exe",
+      "dependsOn": "cmake: 编译 (debug)",
+      "problemMatcher": []
+    }
+  ]
+}
