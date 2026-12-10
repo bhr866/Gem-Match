@@ -1,26 +1,42 @@
 #include "board.h"
+#include "console_render.h"
 #include <random>
 #include <cstdlib>
 #include <cstdio>
 
-void board::formboard() {
-    std::random_device rd;
-    std::mt19937 gen(rd());
-    std::uniform_int_distribution<int> dist(1, 6);
-    for (int i = 0; i < size; i++) {
-        for (int j = 0; j < size; j++) {
-            int t;
-            // 开局不许自带三连：和左边两格 / 上面两格同色就重摇
-            do {
-                t=dist(gen);
-            } while ((j >= 2 && B[i][j - 1] == t && B[i][j - 2] == t)
-                    || (i >= 2 && B[i - 1][j] == t && B[i - 2][j] == t));
-            B[i][j] = t;
-        }
-    }
+// -------- 构造 & 随机源初始化 --------
+board::board(int n)
+    : size(n),
+      B(n, std::vector<int>(n, 0)),
+      gen_(std::random_device{}()) {
+    formboard();
 }
 
-board::board(int n):size(n), B(n, std::vector<int>(n, 0)) {
+// -------- 随机辅助 --------
+int board::rand_gem() {
+    std::uniform_int_distribution<int> dist(1, kGemTypes);
+    return dist(gen_);
+}
+
+// 开局生成专用：确保不会和左边两格 / 上面两格形成原生三连
+// （消除级联时 refill 不用这个——新宝石可能自然形成三连，属正常游戏体验）
+int board::rand_safe(int row, int col) {
+    int t;
+    do {
+        t = rand_gem();
+    } while ((col >= 2 && B[row][col - 1] == t && B[row][col - 2] == t)
+          || (row >= 2 && B[row - 1][col] == t && B[row - 2][col] == t));
+    return t;
+}
+
+// -------- 开局生成 & 重置 --------
+void board::formboard() {
+    for (int i = 0; i < size; i++)
+        for (int j = 0; j < size; j++)
+            B[i][j] = rand_safe(i, j);
+}
+
+void board::reset() {
     formboard();
 }
 
@@ -40,15 +56,50 @@ int board::swap(int a1, int b1, int a2, int b2){
     return 0;
 }
 
-void board::show() const {
-    for (int i = 0; i < size; i++) {
-        for (int j = 0;j < size; j++) {
-            std::printf("%d ", B[i][j]);
+// -------- 下落：消除后上方宝石往下掉填补 0 --------
+// 算法：每列单独处理，双指针——写指针从下往上，读指针从下往上扫
+// 读指针遇到非0的就写到写指针位置，最后写指针上面全置0
+// 时间 O(N²)，空间 O(1)，没有多余拷贝
+void board::drop() {
+    for (int col = 0; col < size; col++) {
+        int write = size - 1;  // 写指针：往当前列底部写
+        for (int read = size - 1; read >= 0; read--) {
+            if (B[read][col] != 0) {
+                B[write][col] = B[read][col];
+                if (read != write) B[read][col] = 0;  // 原位置0（非0位覆盖的不用置，下面会自动补）
+                write--;
+            }
         }
-        std::printf("\n");
+        // 写指针上方全部清零（万一上面还有残留0）
+        for (int i = write; i >= 0; i--)
+            B[i][col] = 0;
     }
 }
 
-int board::get_size() const {
-    return board::size;
+// -------- 顶部填充：把 drop 后最上面的 0 用新宝石补上 --------
+void board::refill() {
+    for (int col = 0; col < size; col++) {
+        for (int row = 0; row < size; row++) {
+            if (B[row][col] == 0)
+                B[row][col] = rand_gem();  // 这里用普通随机——允许新宝石自然形成三连（级联）
+        }
+    }
+}
+
+void board::show() const {
+    for (int i = 0; i < size; i++) {
+        for (int j = 0; j < size; j++) {
+            // 每个格子独立上色：设置颜色 → 打印 → 立刻重置
+            // 为什么立刻重置？防止颜色"泄漏"到空格或 \n
+            set_text_colour(B[i][j]);
+            if (B[i][j] == 0) {
+                std::printf(". ");  // 空位用点代替0，更清晰
+            } else {
+                std::printf("%d ", B[i][j]);
+            }
+        }
+        set_text_colour(0);  // 行尾也重置一次
+        std::printf("\n");
+    }
+    set_text_colour(0);  // 最后一行也要重置
 }

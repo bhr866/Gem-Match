@@ -2,20 +2,41 @@
 #define BOARD_H
 #include <vector>
 #include <queue>
+#include <random>
 #include "match.h"
 
 class board {
-    int size;
-    std::vector<std::vector<int> > B;
-    eraser E; // 待消除队列，find_erase 负责装和清
-    void formboard();
+private:
+    int size;                          // 棋盘边长（构造后只读）
+    std::vector<std::vector<int> > B;  // 棋盘数据：0=空，1~N=宝石种类
+    eraser E;                          // 待消除队列
+
+    // 统一随机源：开局生成、顶部填充、（将来洗牌）全部用这一个，
+    // 避免每次临时 new 一个 mt19937，随机质量更好、也便于将来加种子做可复现调试
+    std::mt19937 gen_;
+    static constexpr int kGemTypes = 6;  // 宝石种类数：1~kGemTypes
+
+    // 辅助方法：生成 1~kGemTypes 的随机数
+    int rand_gem();
+    // 辅助方法：消除开局三连的安全生成（formboard 专用）
+    int rand_safe(int row, int col);
+
+    void formboard();  // 用 formboard 重开局
 
 public:
     board(int n = 8);
-    ~board() {}
-    int swap(int a, int b, int a2, int b2);
-    int get_size() const;
-    int find_erase();
+    ~board() = default;
+
+    // ===== 核心操作 =====
+    int swap(int a, int b, int a2, int b2);  // 交换相邻格，返回 0=成功 1=不相邻 2=越界/同格
+    int find_erase();     // 扫描三连并置0，返回消除格子总数
+    void drop();          // 消除后让上方宝石下落填满空格
+    void refill();        // 顶部空位填新的随机宝石
+    void reset();         // 整体重新生成棋盘（相当于重开局）
+
+    // ===== 辅助 =====
+    int get_size() const { return size; }
+    int gem_at(int row, int col) const { return B[row][col]; }  // 只读查询
     void show() const;
 };
 

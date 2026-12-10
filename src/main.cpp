@@ -9,8 +9,9 @@
 #endif
 
 void cleanup() {
-    set_cursor_display(1);
-    clear_screen();
+    set_text_colour(0);
+    set_cursor_display(1);     // 恢复系统光标可见
+    clear_screen();            // 清屏
 }
 
 int main() {

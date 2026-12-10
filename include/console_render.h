@@ -5,7 +5,9 @@
 void set_cursor_display(int displayable);
 void set_cursor_pos(int row, int col); // start from 1
 void clear_screen();
-void set_text_colour();
+// 设置文字颜色：gem=0 重置默认色，gem=1~6 对应 6 种宝石颜色
+// 颜色映射在 test_render.cpp 里集中维护，board::show() 每打印一个格子前调用一次
+void set_text_colour(int gem);
 void flush();
 
 // ---------- 输入 ----------
@@ -20,7 +22,8 @@ enum KeyCode {
     KEY_SPACE,
     KEY_ENTER,
     KEY_ESC,
-    KEY_Q
+    KEY_Q,
+    KEY_R
 };
 
 // 非阻塞读取按键：有按键返回 KeyCode，没按键返回 KEY_NONE。
