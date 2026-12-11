@@ -3,7 +3,7 @@
 #include "game.h"
 #include "console_render.h"
 #include <cstdio>
-
+//E:\1\C\spring5\build\debug\spring5.exe
 #ifdef _WIN32
 #include <windows.h>
 #endif

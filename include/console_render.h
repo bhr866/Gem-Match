@@ -1,6 +1,8 @@
 #ifndef CONSOLE_RENDER_H
 #define CONSOLE_RENDER_H
 
+class board;   // 前置声明：渲染层要读棋盘，但不需要它的定义
+
 // ---------- 渲染 ----------
 void set_cursor_display(int displayable);
 void set_cursor_pos(int row, int col); // start from 1
@@ -9,6 +11,7 @@ void clear_screen();
 // 颜色映射在 test_render.cpp 里集中维护，board::show() 每打印一个格子前调用一次
 void set_text_colour(int gem);
 void flush();
+void draw_board(const board& b);   // 画整块棋盘（从当前光标位置开始）
 
 // ---------- 输入 ----------
 // 抽象按键码，屏蔽平台差异。核心逻辑只看这些常量。

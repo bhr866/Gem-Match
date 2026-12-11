@@ -37,7 +37,9 @@ public:
     // ===== 辅助 =====
     int get_size() const { return size; }
     int gem_at(int row, int col) const { return B[row][col]; }  // 只读查询
-    void show() const;
+    std::vector<run> scan_runs() const;  // 唯一的扫描实现：扫出所有 >= kMatchLen 的连续段
+    bool has_match() const;     // 只读：当前棋盘有没有三连（不消除）
+    bool has_valid_move();      // 有没有能形成三连的相邻交换（死局检测）
 };
 
 #endif

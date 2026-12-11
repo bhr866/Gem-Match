@@ -1,4 +1,5 @@
 #include "console_render.h"
+#include "board.h"
 #include <cstdio>
 
 #ifdef _WIN32
@@ -68,6 +69,28 @@ void set_text_colour(int gem) {
 
 void flush() {
     std::fflush(stdout);
+}
+
+// ============================================================
+// 棋盘绘制
+// 原来在 board::show()，搬到渲染层：数据层不该知道"颜色"和"转义序列"。
+// board 只留 gem_at()/get_size() 这种只读接口，将来 GUI 直接照着画方块。
+// ============================================================
+void draw_board(const board& b) {
+    int n = b.get_size();
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+            // 每个格子独立上色：设置颜色 → 打印 → 立刻重置
+            // 为什么立刻重置？防止颜色"泄漏"到空格或 \n
+            int v = b.gem_at(i, j);
+            set_text_colour(v);
+            if (v == 0) std::printf(". ");   // 空位用点代替 0，更清晰
+            else        std::printf("%d ", v);
+        }
+        set_text_colour(0);   // 行尾也重置一次
+        std::printf("\n");
+    }
+    set_text_colour(0);       // 最后一行也要重置
 }
 
 // ============================================================

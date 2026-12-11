@@ -1,5 +1,4 @@
 #include "board.h"
-#include "console_render.h"
 #include <random>
 #include <cstdlib>
 #include <cstdio>
@@ -86,20 +85,25 @@ void board::refill() {
     }
 }
 
-void board::show() const {
+// -------- 死局检测：有没有哪一对相邻交换能形成三连 --------
+// 做法：每个相邻对都试着换一下，用只读的 has_match() 判断，再换回来。
+// 最多 8*7*2 = 112 次交换，每次 O(N²)，整体不到 1 万次比较，够快。
+bool board::has_valid_move() {
     for (int i = 0; i < size; i++) {
         for (int j = 0; j < size; j++) {
-            // 每个格子独立上色：设置颜色 → 打印 → 立刻重置
-            // 为什么立刻重置？防止颜色"泄漏"到空格或 \n
-            set_text_colour(B[i][j]);
-            if (B[i][j] == 0) {
-                std::printf(". ");  // 空位用点代替0，更清晰
-            } else {
-                std::printf("%d ", B[i][j]);
+            if (j + 1 < size) {
+                swap(i, j, i, j + 1);
+                bool ok = has_match();
+                swap(i, j, i, j + 1);   // 换回来，棋盘保持不变
+                if (ok) return true;
+            }
+            if (i + 1 < size) {
+                swap(i, j, i + 1, j);
+                bool ok = has_match();
+                swap(i, j, i + 1, j);
+                if (ok) return true;
             }
         }
-        set_text_colour(0);  // 行尾也重置一次
-        std::printf("\n");
     }
-    set_text_colour(0);  // 最后一行也要重置
+    return false;
 }

@@ -11,6 +11,12 @@ game _game;
 // 同文件的 update() 和 render() 都能访问，但对外完全隐藏。
 static int sel_x = -1, sel_y = -1;
 
+// ===== 计分规则（想改数值只动这里）=====
+static const unsigned kPerGem = 10;   // 每消掉一格的基础分
+// 连击倍率：第 k 轮得分 = 格数 × kPerGem × k
+// 级联保护上限：正常一局最多 2~3 轮，50 是防止极端情况卡死（赛题要求有保护上限）
+static const unsigned kMaxCascade = 50;
+
 game* get_main_game() {
     return &_game;
 }
@@ -18,6 +24,11 @@ game* get_main_game() {
 game::game() {
     game::cursor_x = game::cursor_y = 0;
     game::_tick = 0;
+    game::score = 0;
+    game::moves = 0;
+    game::max_combo = 0;
+    game::last_combo = 0;
+    game::dead = !game::b.has_valid_move();   // 开局就该有解
 }
 
 game::~game() {}
@@ -68,22 +79,8 @@ bool game::update() {
                 sel_x = game::cursor_x;
                 sel_y = game::cursor_y;
             } else {
-                int e = game::b.swap(sel_x, sel_y,
-                                      game::cursor_x, game::cursor_y);
-                if (e == 0) {
-                    int n = game::b.find_erase();
-                    if (n == 0) {
-                        // 没三连 → 撤回交换，棋盘数据等价于没变
-                        game::b.swap(sel_x, sel_y,
-                                      game::cursor_x, game::cursor_y);
-                    } else {
-                        // ✅ 有三连 → 级联消除循环
-                        do {
-                            game::b.drop();
-                            game::b.refill();
-                        } while (game::b.find_erase() > 0);
-                    }
-                }
+                // 规则全在 try_swap 里，这里只管按键
+                game::try_swap(sel_x, sel_y, game::cursor_x, game::cursor_y);
                 sel_x = -1;
                 sel_y = -1;
             }
@@ -92,6 +89,11 @@ bool game::update() {
         // -------- R 重开局 --------
         case KEY_R:
             game::b.reset();
+            game::score = 0;
+            game::moves = 0;
+            game::max_combo = 0;
+            game::last_combo = 0;
+            game::dead = !game::b.has_valid_move();
             sel_x = -1;
             sel_y = -1;
             break;
@@ -107,42 +109,90 @@ bool game::update() {
     return true;
 }
 
+// ===== 规则层：一次交换的完整处理 =====
+// 控制台按键和将来的鼠标点击都调这里，界面层不再重复实现规则、计分和级联。
+bool game::try_swap(int r1, int c1, int r2, int c2) {
+    if (game::b.swap(r1, c1, r2, c2) != 0) return false;   // 越界 / 不相邻 / 同格
+
+    int n = game::b.find_erase();
+    if (n == 0) {
+        // 没三连 → 撤回交换，棋盘回到原样，不计步也不计分
+        game::b.swap(r1, c1, r2, c2);
+        game::last_combo = 0;
+        return false;
+    }
+
+    ++game::moves;
+    unsigned combo = 1;
+    unsigned guard = 0;
+    game::score += (unsigned)n * kPerGem;
+    do {
+        game::b.drop();
+        game::b.refill();
+        int m = game::b.find_erase();
+        if (m == 0) break;
+        ++combo;
+        game::score += (unsigned)m * kPerGem * combo;
+        if (++guard >= kMaxCascade) break;   // 保护上限，防止极端情况卡死
+    } while (true);
+
+    game::last_combo = combo;
+    if (combo > game::max_combo) game::max_combo = combo;
+    game::dead = !game::b.has_valid_move();
+    return true;
+}
+
+// HUD 占最上面三行，棋盘从第 kBoardTop 行（1-based）开始
+static const int kBoardTop = 4;
+
 void game::render() {
     auto pos = _game.get_pos();
-    // 统一 0-based 内部索引：仅 set_cursor_pos 需 +1 转 ANSI 1-based 物理行
+    // 统一 0-based 内部索引：仅 set_cursor_pos 需要 +kBoardTop 转 1-based 物理行
     int cx = (int)pos.first;   // 0-based 逻辑行
     int cy = (int)pos.second;  // 0-based 逻辑列
 
-    std::printf("\033[2J");    // 清屏
-    std::printf("\033[H");     // 光标回物理 (1,1)
-
-    // ===== 第二步：画棋盘 =====
-    game::b.show();
-
-    // ===== 第三步：隐藏系统光标 =====
-    set_cursor_display(0);
-
-    // ===== 第四步：画光标标记（下划线，公式确认正确）=====
-    set_cursor_pos(cx + 1, cy * 2 + 1);  // 物理坐标 1-based
-    set_text_colour(game::b.gem_at(cx, cy));  // gem_at 接受 0-based，直接传
-    std::printf("_");
+    std::printf("\033[2J\033[H");   // 清屏 + 光标回左上角
     set_text_colour(0);
 
-    // ===== 第五步：已选中格数字反向高亮（修复 BUG）=====
-    // 高亮覆盖棋盘数字本身，物理行 = 0-based 行 + 1（不是 +2！）
+    // ===== 第一步：HUD（三行，位置固定，棋盘才好算偏移）=====
+    std::printf("方向键移动 · 空格选中/交换 · R 重开 · ESC 退出\n");
+    std::printf("分数: %-6u 步数: %-4u 最高连击: x%-3u", game::score, game::moves, game::max_combo);
+    if (game::last_combo > 1) std::printf(" 本轮连击: x%u", game::last_combo);
+    std::printf("\n");
+    if (game::dead)
+        std::printf("[状态] 没有能消除的交换了，按 R 重新开局\n");
+    else if (sel_x >= 0 && sel_y >= 0)
+        std::printf("[状态] 已选中 (%d,%d)，移到相邻格按空格交换\n", sel_x, sel_y);
+    else
+        std::printf("[状态] 空格选中当前格\n");
+
+    // ===== 第二步：画棋盘 =====
+    draw_board(game::b);
+    set_cursor_display(0);   // 隐藏系统光标，改由下面的反显格表示位置
+
+    // ===== 第三步：先画「已选中格」——深色背景，数字仍然看得见 =====
     if (sel_x >= 0 && sel_y >= 0) {
-        int v = game::b.gem_at(sel_x, sel_y);  // ✅ 修复 BUG1：去掉多余 +1（gem_at 要 0-based）
-        set_cursor_pos(sel_x + 1, sel_y * 2 + 1);  // ✅ 修复 BUG2：+2 → +1（高亮在数字行）
-        std::printf("\033[7m");                    // 开反向
-        set_text_colour(v);                        // 保持宝石色
+        int v = game::b.gem_at(sel_x, sel_y);
+        set_cursor_pos(sel_x + kBoardTop, sel_y * 2 + 1);
+        std::printf("\033[48;5;238m");   // 深灰背景
+        set_text_colour(v);
         if (v == 0) std::printf(". ");
         else        std::printf("%d ", v);
-        std::printf("\033[27m");                   // 关反向
-        set_text_colour(0);                        // 重置颜色
+        std::printf("\033[49m");         // 关背景色（不能用 \033[0m，会把宝石颜色也清掉）
+        set_text_colour(0);
     }
 
-    // ===== 第六步：把光标藏在角落，避免 conhost 绘制系统光标 =====
-    // 然后 flush 一次——整帧全部输出攒在缓冲区里，一次性送给终端
+    // ===== 第四步：再画「光标格」——放最后，保证和选中格重合时以它为准 =====
+    int cv = game::b.gem_at(cx, cy);
+    set_cursor_pos(cx + kBoardTop, cy * 2 + 1);
+    std::printf("\033[7m");              // 反显，但不遮挡数字
+    set_text_colour(cv);
+    if (cv == 0) std::printf(". ");
+    else         std::printf("%d ", cv);
+    std::printf("\033[27m");             // 关反显
+    set_text_colour(0);
+
+    // ===== 第五步：把系统光标藏到角落，整帧一次性 flush =====
     set_cursor_pos(1, 1);
     flush();
 }

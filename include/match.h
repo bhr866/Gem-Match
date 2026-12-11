@@ -3,6 +3,19 @@
 #include <deque>
 #include <vector>
 
+// 「几连才算数」全项目只有这一个地方定义。
+// 以后想改成 4 连、或者允许 2 连，只改这里，has_match / find_erase 同时生效。
+constexpr int kMatchLen = 3;
+
+// 一段连续同色（长度 >= kMatchLen）。扫描的唯一产物。
+struct run {
+    int dir;     // 0 = 横向, 1 = 纵向
+    int row;     // 起点行
+    int col;     // 起点列
+    int len;     // 段长
+    int color;   // 宝石种类（1..kGemTypes）
+};
+
 // 一个格子。x = 行下标, y = 列下标，和 board::swap 的参数顺序一致。
 struct eranode {
     int color;
