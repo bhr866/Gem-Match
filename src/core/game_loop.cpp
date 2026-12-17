@@ -111,35 +111,91 @@ bool game::update() {
 
 // ===== 规则层：一次交换的完整处理 =====
 // 控制台按键和将来的鼠标点击都调这里，界面层不再重复实现规则、计分和级联。
-bool game::try_swap(int r1, int c1, int r2, int c2) {
-    if (game::b.swap(r1, c1, r2, c2) != 0) return false;   // 越界 / 不相邻 / 同格
 
-    int n = game::b.find_erase();
-    if (n == 0) {
+// 读取整块棋盘为快照（动画/事件用）。board 只暴露只读接口，这里逐格读出。
+static std::vector<std::vector<int>> snapshot_board(const board& b) {
+    int n = b.get_size();
+    std::vector<std::vector<int>> g(n, std::vector<int>(n, 0));
+    for (int r = 0; r < n; r++)
+        for (int c = 0; c < n; c++)
+            g[r][c] = b.gem_at(r, c);
+    return g;
+}
+
+// 控制台版入口：只要结果，不要动画事件。
+bool game::try_swap(int r1, int c1, int r2, int c2) {
+    MoveResult res = try_swap_with_events(r1, c1, r2, c2);
+    return res.valid;
+}
+
+// 带动画事件版：规则/计分与 try_swap 完全一致，只是把每个阶段
+// （交换→消除→下落→填充）的棋盘快照记录下来，返回给 UI 逐段播放动画。
+MoveResult game::try_swap_with_events(int r1, int c1, int r2, int c2) {
+    MoveResult res;
+    if (game::b.swap(r1, c1, r2, c2) != 0) return res;   // 越界 / 不相邻 / 同格
+
+    // 阶段 1：交换
+    Stage sw;
+    sw.type = Stage::SWAP;
+    sw.r1 = r1; sw.c1 = c1; sw.r2 = r2; sw.c2 = c2;
+    sw.grid = snapshot_board(game::b);
+    res.stages.push_back(sw);
+
+    auto runs = game::b.scan_runs();
+    if (runs.empty()) {
         // 没三连 → 撤回交换，棋盘回到原样，不计步也不计分
         game::b.swap(r1, c1, r2, c2);
         game::last_combo = 0;
-        return false;
+        res.stages.clear();
+        return res;
     }
 
+    res.valid = true;
     ++game::moves;
-    unsigned combo = 1;
+    unsigned combo = 0;
     unsigned guard = 0;
-    game::score += (unsigned)n * kPerGem;
-    do {
-        game::b.drop();
-        game::b.refill();
-        int m = game::b.find_erase();
-        if (m == 0) break;
-        ++combo;
-        game::score += (unsigned)m * kPerGem * combo;
-        if (++guard >= kMaxCascade) break;   // 保护上限，防止极端情况卡死
-    } while (true);
 
+    while (!runs.empty()) {
+        ++combo;
+
+        // 阶段：消除（记录被消掉的格子）
+        Stage er;
+        er.type = Stage::ERASE;
+        for (const auto& r : runs) {
+            for (int k = 0; k < r.len; k++) {
+                int x = r.row + (r.dir == 1 ? k : 0);
+                int y = r.col + (r.dir == 0 ? k : 0);
+                er.cells.push_back(eranode{game::b.gem_at(x, y), x, y});
+            }
+        }
+        int m = game::b.find_erase();
+        er.grid = snapshot_board(game::b);
+        res.stages.push_back(er);
+        res.score_delta += (unsigned)m * kPerGem * combo;
+
+        // 阶段：下落 + 填充
+        game::b.drop();
+        Stage dp;
+        dp.type = Stage::DROP;
+        dp.grid = snapshot_board(game::b);
+        res.stages.push_back(dp);
+
+        game::b.refill();
+        Stage rf;
+        rf.type = Stage::REFILL;
+        rf.grid = snapshot_board(game::b);
+        res.stages.push_back(rf);
+
+        if (++guard >= kMaxCascade) break;   // 保护上限，防止极端情况卡死
+        runs = game::b.scan_runs();
+    }
+
+    res.combo = combo;
     game::last_combo = combo;
     if (combo > game::max_combo) game::max_combo = combo;
+    game::score += res.score_delta;
     game::dead = !game::b.has_valid_move();
-    return true;
+    return res;
 }
 
 // HUD 占最上面三行，棋盘从第 kBoardTop 行（1-based）开始
