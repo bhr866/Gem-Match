@@ -32,8 +32,6 @@ struct groupe {
     int shape;
     int color;
     std::vector<eranode> cells;
-    int pivot_r = -1;   // L/T/十字 的交点（消除后在这里生成一个洪水宝石）
-    int pivot_c = -1;
 };
 
 class eraser {

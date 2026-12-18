@@ -13,19 +13,56 @@ board::board(int n)
 
 // -------- 随机辅助 --------
 int board::rand_gem() {
-    std::uniform_int_distribution<int> dist(1, kGemTypes);
+    // 7 号洪水宝石和普通宝石一样随机出现
+    std::uniform_int_distribution<int> dist(1, kSpecialGem);
     return dist(gen_);
 }
 
-// 开局生成专用：确保不会和左边两格 / 上面两格形成原生三连
+// 开局生成专用：确保不会和左边两格 / 上面两格形成原生三连，
+// 并且不会让 7 号宝石一放下去就连成 >=3 个（否则开局自带一个可消的洪水组）。
 // （消除级联时 refill 不用这个——新宝石可能自然形成三连，属正常游戏体验）
 int board::rand_safe(int row, int col) {
-    int t;
-    do {
-        t = rand_gem();
-    } while ((col >= 2 && B[row][col - 1] == t && B[row][col - 2] == t)
-          || (row >= 2 && B[row - 1][col] == t && B[row - 2][col] == t));
-    return t;
+    while (true) {
+        int t = rand_gem();
+        if ((col >= 2 && B[row][col - 1] == t && B[row][col - 2] == t)
+            || (row >= 2 && B[row - 1][col] == t && B[row - 2][col] == t)) {
+            continue;   // 会形成直线三连，重摇
+        }
+        B[row][col] = t;   // 先落子，洪水检查需要看到它
+        if (t == kSpecialGem && flood_block_size(row, col) >= kMatchLen) {
+            continue;      // 7 号连通块 >=3，重摇
+        }
+        return t;
+    }
+}
+
+// 以 (row,col) 为起点、只走 7 号宝石的 4 连通块大小（DFS + 栈）
+int board::flood_block_size(int row, int col) const {
+    std::vector<char> seen((std::size_t)size * size, 0);
+    std::vector<int> stack;
+    stack.push_back(row * size + col);
+    seen[row * size + col] = 1;
+
+    const int dr[4] = {-1, 1, 0, 0};
+    const int dc[4] = {0, 0, -1, 1};
+    int cnt = 0;
+    while (!stack.empty()) {
+        int cur = stack.back();
+        stack.pop_back();
+        int x = cur / size;
+        int y = cur % size;
+        ++cnt;
+        for (int d = 0; d < 4; d++) {
+            int nx = x + dr[d];
+            int ny = y + dc[d];
+            if (nx < 0 || nx >= size || ny < 0 || ny >= size) continue;
+            int ni = nx * size + ny;
+            if (seen[ni] || B[nx][ny] != kSpecialGem) continue;
+            seen[ni] = 1;
+            stack.push_back(ni);
+        }
+    }
+    return cnt;
 }
 
 // -------- 开局生成 & 重置 --------

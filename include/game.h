@@ -1,7 +1,18 @@
 #ifndef GAME_H
 #define GAME_H
+#include <vector>
 #include "board.h"
 #include "events.h"
+
+// 撤销快照：一次有效交换之前的完整状态（压进撤销栈）
+struct game_snapshot {
+    board b;
+    unsigned score;
+    unsigned moves;
+    unsigned max_combo;
+    unsigned last_combo;
+    bool dead;
+};
 
 class game {
     board b;
@@ -18,7 +29,11 @@ class game {
     // ===== 等级 / 计时 =====
     int level;             // 当前等级
     unsigned elapsed_ms;   // 当前这一秒已经过去的毫秒
-    bool over;             // 游戏结束：分数被扣到低于 0
+    bool over;             // 游戏结束（分数 < 0 或步数用完）
+    bool won;              // 已过关
+    int over_reason;       // 0=无 1=分数耗尽 2=步数用完
+    int undo_left;         // 剩余撤销次数（-1 = 无限）
+    std::vector<game_snapshot> undo_stack;   // 撤销栈：栈顶 = 上一次有效交换之前
 
     public:
     game();
@@ -41,6 +56,11 @@ class game {
     // 控制台版在 run() 里按经过时间调用，GUI 在定时器里调用。
     void advance_time(unsigned ms);
 
+    // ===== 等级 / 撤销 =====
+    void load_level(int lv);   // 载入等级：重置棋盘、分数、撤销栈
+    bool undo();               // 撤销最近一次有效交换
+    bool next_level();         // 过关后进入下一关；没有下一关返回 false
+
     // ===== 只读状态（UI/HUD 用）=====
     unsigned get_score() const { return score; }
     unsigned get_moves() const { return moves; }
@@ -48,7 +68,13 @@ class game {
     unsigned get_last_combo() const { return last_combo; }
     bool is_dead() const { return dead; }
     bool is_over() const { return over; }
+    bool is_won() const { return won; }
+    int get_over_reason() const { return over_reason; }
     int get_level() const { return level; }
+    int get_move_limit() const;
+    int get_undo_limit() const;
+    int get_undo_left() const { return undo_left; }
+    unsigned get_target_score() const;
 };
 
 void init();

@@ -18,16 +18,20 @@ private:
     static constexpr int kGemTypes = 6;  // 普通宝石种类数：1~kGemTypes
     static constexpr int kSpecialGem = 7; // 洪水宝石：4 连通 >=3 就整组消除
 
-    // 辅助方法：生成 1~kGemTypes 的随机数
+    // 辅助方法：生成 1~kSpecialGem 的随机数（7 和其他宝石一样参与随机）
     int rand_gem();
     // 辅助方法：消除开局三连的安全生成（formboard 专用）
     int rand_safe(int row, int col);
+    // 辅助方法：以 (row,col) 为起点的 7 连通块大小（开局防 7 连通三连用）
+    int flood_block_size(int row, int col) const;
 
     void formboard();  // 用 formboard 重开局
 
 public:
     board(int n = 8);
     ~board() = default;
+    board(const board&) = default;            // 撤销快照要整块拷贝
+    board& operator=(const board&) = default;
 
     // ===== 核心操作 =====
     int swap(int a, int b, int a2, int b2);  // 交换相邻格，返回 0=成功 1=不相邻 2=越界/同格

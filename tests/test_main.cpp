@@ -149,26 +149,39 @@ static void test_flood_diagonal_no_match() {
     CHECK_EQ(b.scan_groups().size(), (std::size_t)0);
 }
 
-// L/T/十字 消除后，交点格里生成一个 7
-static void test_flood_spawn() {
-    board b = make_base();
-    std::string s(kBase);
-    s[0] = s[1] = s[2] = '1';
-    s[9] = '1';
-    s[17] = '1';                 // T 形，交点在 (0,1)
-    CHECK(b.from_string(s));
-    CHECK_EQ(b.find_erase(), 5);
-    CHECK_EQ(b.gem_at(0, 1), 7); // 交点生成洪水宝石
-    CHECK_EQ(b.gem_at(0, 0), 0); // 其余格子被消掉
-    CHECK_EQ(b.gem_at(1, 1), 0);
+// 开局生成：7 号会随机出现，但开局不能自带任何可消组（含 7 连通 >=3）
+static void test_initial_boards() {
+    int special_cells = 0;
+    for (int t = 0; t < 200; t++) {
+        board b;
+        CHECK(!b.has_match());
+        for (int r = 0; r < 8; r++)
+            for (int c = 0; c < 8; c++)
+                if (b.gem_at(r, c) == 7) ++special_cells;
+    }
+    CHECK(special_cells > 0);   // 7 现在和其他宝石一样随机出现
+}
 
-    // 直线三连不生成 7
-    board c = make_base();
-    std::string t(kBase);
-    t[0] = t[1] = t[2] = '1';
-    CHECK(c.from_string(t));
-    CHECK_EQ(c.find_erase(), 3);
-    CHECK_EQ(c.gem_at(0, 1), 0);
+// 撤销：恢复到交换前的棋盘、分数、步数（栈空后不能再撤）
+static void test_undo() {
+    game g;
+    std::string before = g.get_board()->to_string();
+    CHECK_EQ(g.get_score(), 100u);
+
+    bool moved = false;
+    for (int r = 0; r < 8 && !moved; r++)
+        for (int c = 0; c < 8 && !moved; c++) {
+            if (c + 1 < 8 && g.try_swap(r, c, r, c + 1)) moved = true;
+            else if (r + 1 < 8 && g.try_swap(r, c, r + 1, c)) moved = true;
+        }
+    CHECK(moved);
+    CHECK_EQ(g.get_moves(), 1u);
+
+    CHECK(g.undo());
+    CHECK_EQ(g.get_board()->to_string(), before);
+    CHECK_EQ(g.get_score(), 100u);
+    CHECK_EQ(g.get_moves(), 0u);
+    CHECK(!g.undo());          // 栈已空
 }
 
 // 洪水组计分：按格数 10 分/格，再 +100 洪水奖励（乘连击倍率）
@@ -231,7 +244,7 @@ static void test_refill() {
     for (int r = 0; r < 8; r++)
         for (int c = 0; c < 8; c++) {
             int v = b.gem_at(r, c);
-            CHECK(v >= 1 && v <= 6);
+            CHECK(v >= 1 && v <= 7);   // 7 号洪水宝石也会随机补出来
         }
 }
 
@@ -313,6 +326,75 @@ static void test_level1_drain() {
     CHECK_EQ(g.get_board()->to_string(), before);
 }
 
+// ---------- 等级 2 过关：达标 → won；N 进入下一关 ----------
+static void test_level_win() {
+    game g;
+    g.load_level(2);
+    CHECK_EQ(g.get_level(), 2);
+    CHECK_EQ(g.get_target_score(), 800u);
+    CHECK_EQ(g.get_undo_left(), 3);
+
+    // 全盘 7：交换相邻两格后仍是一个 64 格的洪水组 → 100 + 64×10 + 100 = 840 分
+    CHECK(g.get_board()->from_string(std::string(64, '7')));
+    MoveResult r = g.try_swap_with_events(0, 0, 0, 1);
+    CHECK(r.valid);
+    CHECK(g.is_won());
+    CHECK(g.get_score() >= 800u);
+
+    CHECK(!g.try_swap(0, 0, 0, 1));   // 过关后不再接受交换
+    CHECK(g.next_level());
+    CHECK_EQ(g.get_level(), 3);
+    CHECK(!g.is_won());
+    CHECK_EQ(g.get_score(), 100u);
+    CHECK_EQ(g.get_moves(), 0u);
+}
+
+// ---------- 等级 4：不允许撤销 ----------
+static void test_undo_disabled() {
+    game g;
+    g.load_level(4);
+    CHECK_EQ(g.get_undo_limit(), 0);
+    bool moved = false;
+    for (int r = 0; r < 8 && !moved; r++)
+        for (int c = 0; c < 8 && !moved; c++) {
+            if (c + 1 < 8 && g.try_swap(r, c, r, c + 1)) moved = true;
+            else if (r + 1 < 8 && g.try_swap(r, c, r + 1, c)) moved = true;
+        }
+    CHECK(moved);
+    std::string after = g.get_board()->to_string();
+    CHECK(!g.undo());
+    CHECK_EQ(g.get_board()->to_string(), after);
+}
+
+// ---------- 等级 5：步数用完判负 ----------
+static void test_move_limit() {
+    // 随机盘面偶尔会死局或提前达标，多试几次直到走到步数上限；避免测试偶发失败
+    for (int attempt = 0; attempt < 30; attempt++) {
+        game g;
+        g.load_level(5);
+        int limit = g.get_move_limit();
+        CHECK(limit > 0);
+
+        int guard = 0;
+        while (!g.is_over() && !g.is_won() && !g.is_dead() && guard++ < 1000) {
+            bool moved = false;
+            for (int r = 0; r < 8 && !moved; r++)
+                for (int c = 0; c < 8 && !moved; c++) {
+                    if (c + 1 < 8 && g.try_swap(r, c, r, c + 1)) moved = true;
+                    else if (r + 1 < 8 && g.try_swap(r, c, r + 1, c)) moved = true;
+                }
+            if (!moved) break;
+        }
+        if (g.is_won() || g.is_dead()) continue;   // 运气原因，重来
+
+        CHECK(g.is_over());
+        CHECK_EQ(g.get_over_reason(), 2);
+        CHECK_EQ((int)g.get_moves(), limit);
+        return;
+    }
+    CHECK(false);   // 30 次都没走到步数上限，不正常
+}
+
 int main() {
     std::printf("== core_tests ==\n");
 
@@ -322,7 +404,8 @@ int main() {
     test_shape_cross();
     test_flood_group();
     test_flood_diagonal_no_match();
-    test_flood_spawn();
+    test_initial_boards();
+    test_undo();
     test_flood_bonus();
     test_four_in_row();
     test_boundary();
@@ -331,6 +414,9 @@ int main() {
     test_cascade();
     test_valid_swap_scores();
     test_level1_drain();
+    test_undo_disabled();
+    test_level_win();
+    test_move_limit();
     test_from_string_rejects_bad_input();
 
     if (g_failed == 0) {

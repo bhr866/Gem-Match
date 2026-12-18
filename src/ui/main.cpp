@@ -155,19 +155,32 @@ void render(HDC hdc) {
     fill_rect(hdc, 0, 0, width, height, RGB(0x18, 0x18, 0x1E));
 
     // HUD
-    char buf[128];
+    char buf[160];
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, RGB(0xE8, 0xE8, 0xE8));
-    sprintf(buf, "Lv.%d   Score: %u   Moves: %u   MaxCombo: x%u",
-            ui.g->get_level(), ui.g->get_score(), ui.g->get_moves(), ui.g->get_max_combo());
-    TextOutA(hdc, MARGIN, 14, buf, (int)strlen(buf));
-    if (ui.g->is_over()) {
-        SetTextColor(hdc, RGB(0xFF, 0x64, 0x64));
-        const char* msg = "GAME OVER - press R to restart";
-        TextOutA(hdc, MARGIN, 34, msg, (int)strlen(msg));
+    int len = sprintf(buf, "Lv.%d  Score: %u", ui.g->get_level(), ui.g->get_score());
+    unsigned target = ui.g->get_target_score();
+    int ml = ui.g->get_move_limit();
+    int ul = ui.g->get_undo_limit();
+    if (target > 0) len += sprintf(buf + len, "/%u", target);
+    len += sprintf(buf + len, "  Moves: %u", ui.g->get_moves());
+    if (ml > 0) len += sprintf(buf + len, "/%d", ml);
+    if (ul < 0) len += sprintf(buf + len, "  Undo: inf");
+    else len += sprintf(buf + len, "  Undo: %d", ui.g->get_undo_left());
+    len += sprintf(buf + len, "  MaxCombo: x%u", ui.g->get_max_combo());
+    TextOutA(hdc, MARGIN, 14, buf, len);
+
+    const char* msg = nullptr;
+    if (ui.g->is_won()) {
+        msg = "LEVEL CLEAR - press N for next level";
+    } else if (ui.g->is_over()) {
+        msg = (ui.g->get_over_reason() == 2) ? "OUT OF MOVES - press R to restart"
+                                             : "GAME OVER - press R to restart";
     } else if (ui.g->is_dead()) {
+        msg = "No moves left - press R to restart";
+    }
+    if (msg) {
         SetTextColor(hdc, RGB(0xFF, 0x64, 0x64));
-        const char* msg = "No moves left - press R to restart";
         TextOutA(hdc, MARGIN, 34, msg, (int)strlen(msg));
     }
 
@@ -366,7 +379,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_LBUTTONDOWN: {
             if (ui.animating) return 0;
-            if (ui.g->is_over()) return 0;
+            if (ui.g->is_over() || ui.g->is_won()) return 0;
             int n = (int)ui.display.size();
             int mx = LOWORD(lp), my = HIWORD(lp);
             int c = (mx - MARGIN) / CELL;
@@ -395,8 +408,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == VK_ESCAPE) {
                 DestroyWindow(hwnd);
             } else if (wp == 'R') {
-                delete ui.g;
-                ui.g = new game();
+                // 重开本关
+                ui.g->load_level(ui.g->get_level());
                 ui.display = snap(*ui.g->get_board());
                 ui.sel_r = ui.sel_c = -1;
                 ui.animating = false;
@@ -404,6 +417,28 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 ui.cur = 0;
                 ui.t = 0.0;
                 InvalidateRect(hwnd, NULL, FALSE);
+            } else if (wp == 'Z') {
+                // 撤销（动画中不响应）
+                if (!ui.animating && ui.g->undo()) {
+                    ui.display = snap(*ui.g->get_board());
+                    ui.sel_r = ui.sel_c = -1;
+                    ui.animating = false;
+                    ui.stages.clear();
+                    ui.cur = 0;
+                    ui.t = 0.0;
+                    InvalidateRect(hwnd, NULL, FALSE);
+                }
+            } else if (wp == 'N') {
+                // 过关后进入下一关
+                if (ui.g->next_level()) {
+                    ui.display = snap(*ui.g->get_board());
+                    ui.sel_r = ui.sel_c = -1;
+                    ui.animating = false;
+                    ui.stages.clear();
+                    ui.cur = 0;
+                    ui.t = 0.0;
+                    InvalidateRect(hwnd, NULL, FALSE);
+                }
             }
             return 0;
         case WM_DESTROY:

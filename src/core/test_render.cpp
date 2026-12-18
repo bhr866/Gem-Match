@@ -138,6 +138,10 @@ KeyCode poll_key() {
         case 'Q':  return KEY_Q;
         case 'r':
         case 'R':  return KEY_R;
+        case 'z':
+        case 'Z':  return KEY_Z;
+        case 'n':
+        case 'N':  return KEY_N;
     }
 #endif
     return KEY_NONE;

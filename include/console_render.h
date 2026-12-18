@@ -26,7 +26,9 @@ enum KeyCode {
     KEY_ENTER,
     KEY_ESC,
     KEY_Q,
-    KEY_R
+    KEY_R,
+    KEY_Z,
+    KEY_N
 };
 
 // 非阻塞读取按键：有按键返回 KeyCode，没按键返回 KEY_NONE。

@@ -220,18 +220,6 @@ std::vector<groupe> board::scan_groups() const {
             }
         }
         g.shape = classify_shape(members);
-        // L/T/十字：记住交点（横段的行、竖段的列），消除后在这里生成洪水宝石
-        if (g.shape >= 3 && g.shape <= 5 && members.size() == 2) {
-            const run* h = members[0];
-            const run* v = members[1];
-            if (h->dir == 1) {
-                const run* t = h;
-                h = v;
-                v = t;
-            }
-            g.pivot_r = h->row;
-            g.pivot_c = v->col;
-        }
         out.push_back(g);
     }
 
@@ -252,12 +240,7 @@ int board::find_erase() {
     E.clear();
 
     std::vector<groupe> groups = scan_groups();
-    std::vector<std::pair<int,int>> spawns;   // L/T/十字 的交点，消完要放洪水宝石
-    for (std::size_t i = 0; i < groups.size(); i++) {
-        E.push(groups[i]);
-        if (groups[i].shape >= 3 && groups[i].shape <= 5 && groups[i].pivot_r >= 0)
-            spawns.push_back(std::make_pair(groups[i].pivot_r, groups[i].pivot_c));
-    }
+    for (std::size_t i = 0; i < groups.size(); i++) E.push(groups[i]);
 
     int cnt = 0;
     while (!E.empty()) {
@@ -271,10 +254,5 @@ int board::find_erase() {
             }
         }
     }
-
-    // 消除完再放：放在循环里会被同一次消除抹掉
-    for (std::size_t i = 0; i < spawns.size(); i++)
-        B[spawns[i].first][spawns[i].second] = kSpecialGem;
-
     return cnt;
 }
