@@ -146,7 +146,14 @@ MoveResult game::try_swap_with_events(int r1, int c1, int r2, int c2) {
         // 没三连 → 撤回交换，棋盘回到原样，不计步也不计分
         game::b.swap(r1, c1, r2, c2);
         game::last_combo = 0;
-        res.stages.clear();
+
+        // 回退也要发一段 SWAP 事件：界面先播「换过去」再播「换回来」，
+        // 玩家能看见交换确实发生过了（只是无效），而不是点了没反应。
+        Stage back;
+        back.type = Stage::SWAP;
+        back.r1 = r1; back.c1 = c1; back.r2 = r2; back.c2 = c2;
+        back.grid = snapshot_board(game::b);
+        res.stages.push_back(back);
         return res;
     }
 

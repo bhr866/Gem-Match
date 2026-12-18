@@ -54,6 +54,18 @@ static void test_invalid_swap() {
     CHECK_EQ(b->to_string(), before);
     CHECK_EQ(g.get_moves(), 0u);
     CHECK_EQ(g.get_score(), 0u);
+
+    // 无效交换也要给出「换过去 + 换回来」两段 SWAP 事件，界面才能播动画
+    game g2;
+    g2.get_board()->from_string(kBase);
+    MoveResult r = g2.try_swap_with_events(0, 0, 0, 1);
+    CHECK(!r.valid);
+    CHECK_EQ(r.stages.size(), (std::size_t)2);
+    if (r.stages.size() == 2) {
+        CHECK(r.stages[0].type == Stage::SWAP);
+        CHECK(r.stages[1].type == Stage::SWAP);
+    }
+    CHECK_EQ(g2.get_board()->to_string(), before);
 }
 
 // ---------- 2) 交叉匹配：T 形 5 格只挤一次 ----------

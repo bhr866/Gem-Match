@@ -369,7 +369,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 ui.from = snap(*ui.g->get_board());
                 MoveResult res = ui.g->try_swap_with_events(ui.sel_r, ui.sel_c, r, c);
                 ui.sel_r = ui.sel_c = -1;
-                if (res.valid) {
+                // 无效交换现在也会返回「换过去 + 换回来」两段 SWAP 事件，
+                // 所以这里不再用 res.valid 判断，只要 stages 非空就播。
+                if (!res.stages.empty()) {
                     ui.stages = res.stages;
                     ui.cur = 0;
                     ui.t = 0.0;
