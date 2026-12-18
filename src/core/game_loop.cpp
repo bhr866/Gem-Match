@@ -21,14 +21,7 @@ static const unsigned kFloodBonus = 100;
 // 级联保护上限：正常一局最多 2~3 轮，50 是防止极端情况卡死（赛题要求有保护上限）
 static const unsigned kMaxCascade = 50;
 
-// ===== 等级配置（以后加等级往表里加一行）=====
-struct level_cfg {
-    unsigned start_score;     // 开局分数
-    unsigned drain_per_sec;   // 每秒扣多少分（0 = 不扣）
-    int move_limit;           // 步数上限（0 = 不限）
-    unsigned target_score;    // 过关分数（0 = 无目标，无限模式）
-    int undo_limit;           // 可撤销次数（0 = 不允许，-1 = 无限）
-};
+// ===== 等级配置（以后加等级往表里加一行；结构见 game.h 的 level_cfg）=====
 static const level_cfg kLevels[] = {
     // start  drain  步数  过关分  撤销
     { 100,     10,    0,      0,      -1 },   // 等级 1：无限模式，可无限撤销
@@ -131,6 +124,16 @@ int game::get_undo_limit() const {
 
 unsigned game::get_target_score() const {
     return kLevels[game::level - 1].target_score;
+}
+
+int game::get_level_count() const {
+    return kLevelCount;
+}
+
+const level_cfg& game::get_level_cfg(int lv) const {
+    if (lv < 1) lv = 1;
+    if (lv > kLevelCount) lv = kLevelCount;
+    return kLevels[lv - 1];
 }
 
 bool game::update() {

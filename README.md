@@ -122,6 +122,30 @@ legacy/             旧作业留档，不参与编译
 
 配色：控制台 `test_render.cpp` 的 `kGemColour` 和 GUI `main.cpp` 的 `gem_color` 都加了 7 号（银白）。
 
+## 给界面层的接口（选关 / 重绘 / 动画）
+
+新界面（替换 `src/ui` 的 GDI demo）只需要这些：
+
+| 需求 | 接口 |
+|---|---|
+| 画棋盘 | `board* b = game->get_board(); b->get_size(); b->gem_at(r,c)`（0=空，1..6 普通，7 洪水） |
+| 选关：关卡总数 | `game->get_level_count()` |
+| 选关：某关配置 | `game->get_level_cfg(lv)` → `level_cfg{start_score, drain_per_sec, move_limit, target_score, undo_limit}` |
+| 载入某关 | `game->load_level(lv)`（重置棋盘 / 分数 / 步数 / 撤销栈） |
+| 一次交换 | `game->try_swap_with_events(r1,c1,r2,c2)` → `MoveResult{valid, score_delta, combo, stages}`，每阶段带棋盘快照 `grid` |
+| 计时 | `game->advance_time(ms)`（每秒按等级扣分） |
+| 撤销 | `game->undo()`；剩余 `get_undo_left()`；本关次数 `get_undo_limit()` |
+| 过关 / 失败 | `is_won()`、`is_over()`、`get_over_reason()`（1=分数耗尽，2=步数用完）、`is_dead()` |
+| 下一关 / 重开本关 | `next_level()` / `load_level(game->get_level())` |
+| 计分状态 | `get_score()`、`get_moves()`、`get_max_combo()`、`get_last_combo()` |
+
+注意：
+
+- `stages` 里每个 `Stage` 都带“该阶段结束后的完整棋盘快照”，动画只需插值，不用自己算下落。
+- 无效交换也会返回两段 `SWAP` 事件（换过去 + 换回来），可以据此播“弹回”动画。
+- `get_level_cfg(lv)` 的 `lv` 从 1 开始，越界会被夹到 `1..get_level_count()`。
+- 选关界面想显示“目标分 / 步数 / 撤销次数 / 每秒扣分”，直接读 `get_level_cfg(v)` 的字段即可。
+
 ## 测试
 
 `tests/test_main.cpp` 按赛题最低测试集组织：无效交换、交叉匹配（T 形 5 格）、四连、边界格、下落、补充、连续级联、有效交换计分、序列化解析失败、撤销恢复、过关、步数限制、撤销禁用、洪水宝石。摆盘用 `board::from_string`。

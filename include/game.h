@@ -14,6 +14,15 @@ struct game_snapshot {
     bool dead;
 };
 
+// 一个等级的配置（数值在 src/core/game_loop.cpp 的 kLevels[] 里，改配置只动那张表）
+struct level_cfg {
+    unsigned start_score;     // 开局分数
+    unsigned drain_per_sec;   // 每秒扣多少分（0 = 不扣）
+    int move_limit;           // 步数上限（0 = 不限）
+    unsigned target_score;    // 过关分数（0 = 无目标，无限模式）
+    int undo_limit;           // 可撤销次数（0 = 不允许，-1 = 无限）
+};
+
 class game {
     board b;
     unsigned cursor_x, cursor_y; // temp
@@ -57,9 +66,11 @@ class game {
     void advance_time(unsigned ms);
 
     // ===== 等级 / 撤销 =====
-    void load_level(int lv);   // 载入等级：重置棋盘、分数、撤销栈
+    void load_level(int lv);   // 载入等级：重置棋盘、分数、撤销栈（UI 选关就调这个）
     bool undo();               // 撤销最近一次有效交换
     bool next_level();         // 过关后进入下一关；没有下一关返回 false
+    int get_level_count() const;                 // 一共有几关
+    const level_cfg& get_level_cfg(int lv) const; // 第 lv 关的配置（lv 从 1 开始，越界会被夹住）
 
     // ===== 只读状态（UI/HUD 用）=====
     unsigned get_score() const { return score; }

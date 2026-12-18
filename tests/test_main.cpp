@@ -395,6 +395,25 @@ static void test_move_limit() {
     CHECK(false);   // 30 次都没走到步数上限，不正常
 }
 
+// ---------- 选关接口：关卡总数 / 每关配置 / load_level ----------
+static void test_level_select_api() {
+    game g;
+    CHECK_EQ(g.get_level_count(), 5);
+
+    const level_cfg& l2 = g.get_level_cfg(2);
+    CHECK_EQ(l2.target_score, 800u);
+    CHECK_EQ(l2.undo_limit, 3);
+
+    CHECK_EQ(g.get_level_cfg(0).target_score, 0u);        // 越界夹到第 1 关
+    CHECK_EQ(g.get_level_cfg(99).target_score, 6000u);    // 越界夹到最后一关
+
+    g.load_level(4);
+    CHECK_EQ(g.get_level(), 4);
+    CHECK_EQ(g.get_undo_left(), 0);
+    CHECK_EQ(g.get_moves(), 0u);
+    CHECK_EQ(g.get_score(), 100u);
+}
+
 int main() {
     std::printf("== core_tests ==\n");
 
@@ -417,6 +436,7 @@ int main() {
     test_undo_disabled();
     test_level_win();
     test_move_limit();
+    test_level_select_api();
     test_from_string_rejects_bad_input();
 
     if (g_failed == 0) {
