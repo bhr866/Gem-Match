@@ -16,6 +16,8 @@ static const unsigned kPerGem = 10;   // 每消掉一格的基础分
 // 连击倍率：第 k 轮得分 = 格数 × kPerGem × k
 // L/T/十字 每个组的额外奖励分（同样乘连击倍率）
 static const unsigned kSpecialBonus = 50;
+// 洪水组（7 号宝石连通 >=3）的额外奖励分
+static const unsigned kFloodBonus = 100;
 // 级联保护上限：正常一局最多 2~3 轮，50 是防止极端情况卡死（赛题要求有保护上限）
 static const unsigned kMaxCascade = 50;
 
@@ -171,15 +173,17 @@ MoveResult game::try_swap_with_events(int r1, int c1, int r2, int c2) {
         Stage er;
         er.type = Stage::ERASE;
         unsigned special = 0;
+        unsigned flood = 0;
         for (const auto& g : groups) {
             for (const auto& e : g.cells) er.cells.push_back(e);
-            if (g.shape >= 3) ++special;   // 3=L 4=T 5=十字
+            if (g.shape >= 3 && g.shape <= 5) ++special;   // 3=L 4=T 5=十字
+            else if (g.shape == 7) ++flood;                // 7=洪水组
         }
         int m = game::b.find_erase();
         er.grid = snapshot_board(game::b);
         res.stages.push_back(er);
         res.score_delta += (unsigned)m * kPerGem * combo;
-        res.score_delta += special * kSpecialBonus * combo;   // 特殊形状奖励
+        res.score_delta += (special * kSpecialBonus + flood * kFloodBonus) * combo;   // 形状/洪水奖励
 
         // 阶段：下落 + 填充
         game::b.drop();

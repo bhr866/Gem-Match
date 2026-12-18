@@ -45,12 +45,12 @@ void set_cursor_pos(int row, int col) { // start from 1，正好匹配 VT 序列
 //   gem 6  暗紫  135  （Medium Purple）—— 柔和紫色，和蓝/红都拉开
 //   gem 0  灰    240  （Dark Gray）—— 空位用灰色显示数字或空格
 void set_text_colour(int gem) {
-    static const int kGemColour[] = { 0, 160, 208, 228, 78, 39, 135 };
-    //                                  ↑   ↑    ↑    ↑   ↑   ↑    ↑
-    //                                  0  gem1 gem2 gem3 gem4 gem5 gem6
+    static const int kGemColour[] = { 0, 160, 208, 228, 78, 39, 135, 231 };
+    //                                  ↑   ↑    ↑    ↑   ↑   ↑    ↑    ↑
+    //                                  0  gem1 gem2 gem3 gem4 gem5 gem6 gem7(洪水)
 
     int colour;
-    if (gem < 0 || gem > 6) {
+    if (gem < 0 || gem > 7) {
         colour = 0;  // 越界 → 重置默认色
     } else if (gem == 0) {
         colour = 0;  // gem=0 也重置

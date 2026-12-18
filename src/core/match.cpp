@@ -1,5 +1,6 @@
 #include "board.h"
 #include <vector>
+#include <utility>
 
 // ---------------- eraser：待消除队列 ----------------
 eraser::eraser() {}
@@ -41,9 +42,10 @@ std::vector<run> board::scan_runs() const {
     for (int i = 0; i < size; i++) {
         int start = 0;
         for (int j = 1; j <= size; j++) {
-            if (j == size || B[i][j] == 0 || B[i][j] != B[i][start]) {
+            // 洪水宝石(7)不参与横竖直线匹配，它由 scan_flood 单独处理
+            if (j == size || B[i][j] == 0 || B[i][j] == kSpecialGem || B[i][j] != B[i][start]) {
                 int len = j - start;
-                if (len >= kMatchLen && B[i][start] != 0)
+                if (len >= kMatchLen && B[i][start] != 0 && B[i][start] != kSpecialGem)
                     runs.push_back(run{0, i, start, len, B[i][start]});
                 start = j;
             }
@@ -53,9 +55,9 @@ std::vector<run> board::scan_runs() const {
     for (int j = 0; j < size; j++) {
         int start = 0;
         for (int i = 1; i <= size; i++) {
-            if (i == size || B[i][j] == 0 || B[i][j] != B[start][j]) {
+            if (i == size || B[i][j] == 0 || B[i][j] == kSpecialGem || B[i][j] != B[start][j]) {
                 int len = i - start;
-                if (len >= kMatchLen && B[start][j] != 0)
+                if (len >= kMatchLen && B[start][j] != 0 && B[start][j] != kSpecialGem)
                     runs.push_back(run{1, start, j, len, B[start][j]});
                 start = i;
             }
@@ -63,6 +65,53 @@ std::vector<run> board::scan_runs() const {
     }
 
     return runs;
+}
+
+// ---------------- 洪水宝石：DFS（显式栈）求 4 连通分量 ----------------
+// 7 号宝石不按横竖直线规则，只看"上下左右连通"：分量 >= kMatchLen 即为一组，形状任意。
+// 图是隐式的（格子=顶点，四邻接=边），不需要邻接表；visited 防止重复入栈。
+std::vector<groupe> board::scan_flood() const {
+    std::vector<groupe> out;
+    std::vector<char> seen((std::size_t)size * size, 0);
+    const int dr[4] = {-1, 1, 0, 0};
+    const int dc[4] = {0, 0, -1, 1};
+
+    for (int r = 0; r < size; r++) {
+        for (int c = 0; c < size; c++) {
+            if (B[r][c] != kSpecialGem || seen[r * size + c]) continue;
+
+            std::vector<int> stack;          // 显式栈，DFS
+            std::vector<eranode> cells;
+            stack.push_back(r * size + c);
+            seen[r * size + c] = 1;
+
+            while (!stack.empty()) {
+                int cur = stack.back();
+                stack.pop_back();
+                int x = cur / size;
+                int y = cur % size;
+                cells.push_back(eranode{kSpecialGem, x, y});
+                for (int d = 0; d < 4; d++) {
+                    int nx = x + dr[d];
+                    int ny = y + dc[d];
+                    if (nx < 0 || nx >= size || ny < 0 || ny >= size) continue;
+                    int ni = nx * size + ny;
+                    if (seen[ni] || B[nx][ny] != kSpecialGem) continue;
+                    seen[ni] = 1;            // 入栈时就标记，避免同一格被重复压栈
+                    stack.push_back(ni);
+                }
+            }
+
+            if ((int)cells.size() >= kMatchLen) {
+                groupe g;
+                g.shape = 7;                 // 洪水组
+                g.color = kSpecialGem;
+                g.cells = cells;
+                out.push_back(g);
+            }
+        }
+    }
+    return out;
 }
 
 // ---------------- 形状合并：run 的组合 ----------------
@@ -171,15 +220,30 @@ std::vector<groupe> board::scan_groups() const {
             }
         }
         g.shape = classify_shape(members);
+        // L/T/十字：记住交点（横段的行、竖段的列），消除后在这里生成洪水宝石
+        if (g.shape >= 3 && g.shape <= 5 && members.size() == 2) {
+            const run* h = members[0];
+            const run* v = members[1];
+            if (h->dir == 1) {
+                const run* t = h;
+                h = v;
+                v = t;
+            }
+            g.pivot_r = h->row;
+            g.pivot_c = v->col;
+        }
         out.push_back(g);
     }
+
+    // 洪水组的检测规则不同（图连通），但产出同样是 groupe，下游不需要区分
+    std::vector<groupe> flood = scan_flood();
+    for (std::size_t i = 0; i < flood.size(); i++) out.push_back(flood[i]);
     return out;
 }
 
-// 只读：有没有三连。直接复用 scan_runs，规则永远和 find_erase 一致。
-// 代价是每次建一个 vector，8×8 上只有几微秒；死局检测最多调 112 次，扛得住。
+// 只读：有没有可消的组。规则统一走 scan_groups，横竖直线 + 洪水连通都算。
 bool board::has_match() const {
-    return !scan_runs().empty();
+    return !scan_groups().empty();
 }
 
 // ---------------- 扫描 → 组入队 → 出队消除 ----------------
@@ -188,7 +252,12 @@ int board::find_erase() {
     E.clear();
 
     std::vector<groupe> groups = scan_groups();
-    for (std::size_t i = 0; i < groups.size(); i++) E.push(groups[i]);
+    std::vector<std::pair<int,int>> spawns;   // L/T/十字 的交点，消完要放洪水宝石
+    for (std::size_t i = 0; i < groups.size(); i++) {
+        E.push(groups[i]);
+        if (groups[i].shape >= 3 && groups[i].shape <= 5 && groups[i].pivot_r >= 0)
+            spawns.push_back(std::make_pair(groups[i].pivot_r, groups[i].pivot_c));
+    }
 
     int cnt = 0;
     while (!E.empty()) {
@@ -202,5 +271,10 @@ int board::find_erase() {
             }
         }
     }
+
+    // 消除完再放：放在循环里会被同一次消除抹掉
+    for (std::size_t i = 0; i < spawns.size(); i++)
+        B[spawns[i].first][spawns[i].second] = kSpecialGem;
+
     return cnt;
 }

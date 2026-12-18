@@ -124,6 +124,66 @@ static void test_shape_cross() {
     }
 }
 
+// ---------- 洪水宝石（7）：4 连通 >=3，形状任意 ----------
+static void test_flood_group() {
+    board b = make_base();
+    std::string s(kBase);
+    s[0] = s[1] = '7';
+    s[8] = s[9] = '7';           // 2×2 方块，4 格
+    CHECK(b.from_string(s));
+    auto gs = b.scan_groups();
+    CHECK_EQ(gs.size(), (std::size_t)1);
+    if (!gs.empty()) {
+        CHECK_EQ(gs[0].shape, 7);
+        CHECK_EQ(gs[0].cells.size(), (std::size_t)4);
+    }
+}
+
+static void test_flood_diagonal_no_match() {
+    board b = make_base();
+    std::string s(kBase);
+    s[0] = '7';
+    s[9] = '7';
+    s[18] = '7';                 // 斜线三个 7：只认四邻接，不算连通
+    CHECK(b.from_string(s));
+    CHECK_EQ(b.scan_groups().size(), (std::size_t)0);
+}
+
+// L/T/十字 消除后，交点格里生成一个 7
+static void test_flood_spawn() {
+    board b = make_base();
+    std::string s(kBase);
+    s[0] = s[1] = s[2] = '1';
+    s[9] = '1';
+    s[17] = '1';                 // T 形，交点在 (0,1)
+    CHECK(b.from_string(s));
+    CHECK_EQ(b.find_erase(), 5);
+    CHECK_EQ(b.gem_at(0, 1), 7); // 交点生成洪水宝石
+    CHECK_EQ(b.gem_at(0, 0), 0); // 其余格子被消掉
+    CHECK_EQ(b.gem_at(1, 1), 0);
+
+    // 直线三连不生成 7
+    board c = make_base();
+    std::string t(kBase);
+    t[0] = t[1] = t[2] = '1';
+    CHECK(c.from_string(t));
+    CHECK_EQ(c.find_erase(), 3);
+    CHECK_EQ(c.gem_at(0, 1), 0);
+}
+
+// 洪水组计分：按格数 10 分/格，再 +100 洪水奖励（乘连击倍率）
+static void test_flood_bonus() {
+    game g;
+    board* b = g.get_board();
+    std::string s(kBase);
+    s[0] = s[1] = '7';
+    s[8] = '7';                  // 3 个 7 连通成 L 形
+    CHECK(b->from_string(s));
+    MoveResult r = g.try_swap_with_events(7, 6, 7, 7);   // 远处交换，洪水组仍在
+    CHECK(r.valid);
+    CHECK(r.score_delta >= 3 * 10 + 100);
+}
+
 // ---------- 3) 四连 ----------
 static void test_four_in_row() {
     board b = make_base();
@@ -234,6 +294,10 @@ int main() {
     test_cross_match();
     test_shape_L();
     test_shape_cross();
+    test_flood_group();
+    test_flood_diagonal_no_match();
+    test_flood_spawn();
+    test_flood_bonus();
     test_four_in_row();
     test_boundary();
     test_drop();

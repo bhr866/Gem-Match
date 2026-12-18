@@ -19,9 +19,9 @@ constexpr int HUD_H = 60;     // 顶部信息条高度
 constexpr UINT_PTR TIMER_ID = 1;
 constexpr double FRAME_S = 0.016;   // 定时器周期，约 60fps
 
-// 6 种宝石 RGB 颜色（红/橙/黄/绿/蓝/紫）
+// 6 种宝石 RGB 颜色（红/橙/黄/绿/蓝/紫）+ 7=洪水宝石（银白）
 COLORREF gem_color(int v) {
-    static const COLORREF kMap[7] = {
+    static const COLORREF kMap[8] = {
         RGB(0x40, 0x40, 0x44),  // 0 空位
         RGB(0xA0, 0x28, 0x28),  // 1 深红
         RGB(0xE6, 0x78, 0x1E),  // 2 橙
@@ -29,8 +29,9 @@ COLORREF gem_color(int v) {
         RGB(0x3C, 0xA0, 0x5A),  // 4 青绿
         RGB(0x28, 0x78, 0xDC),  // 5 天蓝
         RGB(0x8C, 0x50, 0xC8),  // 6 暗紫
+        RGB(0xF0, 0xF0, 0xF5),  // 7 洪水宝石（银白）
     };
-    if (v < 0 || v > 6) v = 0;
+    if (v < 0 || v > 7) v = 0;
     return kMap[v];
 }
 

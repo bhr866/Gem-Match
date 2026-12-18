@@ -22,15 +22,18 @@ struct eranode {
     int x, y;
 };
 
-// 一组匹配：由 1 条或多条共用格子的 run 组成。
+// 一组匹配：由 1 条或多条共用格子的 run 组成，或者是一个洪水宝石的连通块。
 // shape 由 run 的数量和交点位置决定：
 //   0=三连 1=四连 2=五连及以上
 //   3=L（横竖两条都交在端点） 4=T（一条中间、一条端点）
 //   5=十字（横竖都交在中间）   6=复杂形状（3 条以上，环等可从这里扩展）
+//   7=洪水（7 号宝石，4 连通 >=3，形状任意，由 DFS 求得）
 struct groupe {
     int shape;
     int color;
     std::vector<eranode> cells;
+    int pivot_r = -1;   // L/T/十字 的交点（消除后在这里生成一个洪水宝石）
+    int pivot_c = -1;
 };
 
 class eraser {

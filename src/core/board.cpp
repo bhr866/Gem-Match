@@ -125,7 +125,7 @@ bool board::from_string(const std::string& s) {
     vals.reserve((std::size_t)size * size);
     for (char ch : s) {
         if (ch == '\n' || ch == '\r' || ch == ' ' || ch == '\t') continue;
-        if (ch < '0' || ch > (char)('0' + kGemTypes)) return false;
+        if (ch < '0' || ch > (char)('0' + kSpecialGem)) return false;
         if ((int)vals.size() >= size * size) return false;   // 字符多了
         vals.push_back(ch - '0');
     }
