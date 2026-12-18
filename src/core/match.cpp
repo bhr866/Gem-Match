@@ -65,6 +65,117 @@ std::vector<run> board::scan_runs() const {
     return runs;
 }
 
+// ---------------- 形状合并：run 的组合 ----------------
+namespace {
+
+// 并查集：节点是 run 的下标（不是格子）。横竖段最多共用一个格子，所以共用就连。
+struct dsu {
+    std::vector<int> parent;
+    explicit dsu(int n) : parent(n) {
+        for (int i = 0; i < n; i++) parent[i] = i;
+    }
+    int find(int x) {
+        while (parent[x] != x) {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        return x;
+    }
+    void unite(int a, int b) {
+        a = find(a);
+        b = find(b);
+        if (a != b) parent[a] = b;
+    }
+};
+
+// 形状由「组里有几条段 + 交点落在端点还是中间」决定：
+//   1 条  → 直线：0=三连 1=四连 2=五连及以上
+//   2 条  → 横段和竖段相交：
+//              两条都端点 = L(3)
+//              一中间一端点 = T(4)
+//              两条都中间 = 十字(5)
+//   3 条以上 → 先归为复杂形状(6)；做「环」时从这里扩展。
+int classify_shape(const std::vector<const run*>& rs) {
+    if (rs.size() == 1) {
+        int len = rs[0]->len;
+        return len >= 5 ? 2 : (len == 4 ? 1 : 0);
+    }
+    if (rs.size() == 2) {
+        const run* h = rs[0];
+        const run* v = rs[1];
+        if (h->dir == 1) {
+            const run* t = h;
+            h = v;
+            v = t;
+        }
+        bool h_end = (v->col == h->col || v->col == h->col + h->len - 1);
+        bool v_end = (h->row == v->row || h->row == v->row + v->len - 1);
+        if (h_end && v_end) return 3;      // L
+        if (!h_end && !v_end) return 5;    // 十字
+        return 4;                           // T
+    }
+    return 6;                               // 复杂形状
+}
+
+}  // namespace
+
+// 把 scan_runs() 的结果合并成组：共享格子的段用并查集连起来，
+// 再按组的结构判形状。find_erase 和 UI 的事件都用它。
+std::vector<groupe> board::scan_groups() const {
+    std::vector<run> runs = scan_runs();
+    int n = (int)runs.size();
+
+    dsu d(n);
+    for (int i = 0; i < n; i++) {
+        for (int j = i + 1; j < n; j++) {
+            const run* h = &runs[i];
+            const run* v = &runs[j];
+            if (h->dir == v->dir) continue;   // 同向的段不可能共享格子
+            if (h->dir == 1) {
+                const run* t = h;
+                h = v;
+                v = t;
+            }
+            // 横段 h：行 h->row，列 [h->col, h->col+h->len)
+            // 竖段 v：列 v->col，行 [v->row, v->row+v->len)
+            bool hit = (v->col >= h->col && v->col < h->col + h->len) &&
+                       (h->row >= v->row && h->row < v->row + v->len);
+            if (hit) d.unite(i, j);
+        }
+    }
+
+    std::vector<std::vector<int>> bucket(n);
+    for (int i = 0; i < n; i++) bucket[d.find(i)].push_back(i);
+
+    std::vector<groupe> out;
+    for (int i = 0; i < n; i++) {
+        if (bucket[i].empty()) continue;
+
+        groupe g;
+        g.color = runs[bucket[i][0]].color;
+        std::vector<const run*> members;
+        for (int idx : bucket[i]) {
+            members.push_back(&runs[idx]);
+            const run& r = runs[idx];
+            for (int k = 0; k < r.len; k++) {
+                int x = r.row + (r.dir == 1 ? k : 0);
+                int y = r.col + (r.dir == 0 ? k : 0);
+                bool dup = false;
+                for (std::size_t t = 0; t < g.cells.size(); t++) {
+                    if (g.cells[t].x == x && g.cells[t].y == y) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) g.cells.push_back(eranode{r.color, x, y});
+            }
+        }
+        g.shape = classify_shape(members);
+        out.push_back(g);
+    }
+    return out;
+}
+
 // 只读：有没有三连。直接复用 scan_runs，规则永远和 find_erase 一致。
 // 代价是每次建一个 vector，8×8 上只有几微秒；死局检测最多调 112 次，扛得住。
 bool board::has_match() const {
@@ -73,23 +184,11 @@ bool board::has_match() const {
 
 // ---------------- 扫描 → 组入队 → 出队消除 ----------------
 // 返回真正被消掉的格子数（0 表示没有三连）。
-// 以后做 L/T：在 scan_runs() 之后、入队之前，把共用格子的段合并成一个大组即可，
-// 队列、eranode、消除逻辑都不用动。
 int board::find_erase() {
     E.clear();
 
-    std::vector<run> runs = scan_runs();
-    for (std::size_t r = 0; r < runs.size(); r++) {
-        groupe g;
-        g.color = runs[r].color;
-        g.shape = (runs[r].len >= 5 ? 2 : (runs[r].len == 4 ? 1 : 0));
-        for (int k = 0; k < runs[r].len; k++) {
-            int x = runs[r].row + (runs[r].dir == 1 ? k : 0);
-            int y = runs[r].col + (runs[r].dir == 0 ? k : 0);
-            g.cells.push_back(eranode{g.color, x, y});
-        }
-        E.push(g);
-    }
+    std::vector<groupe> groups = scan_groups();
+    for (std::size_t i = 0; i < groups.size(); i++) E.push(groups[i]);
 
     int cnt = 0;
     while (!E.empty()) {

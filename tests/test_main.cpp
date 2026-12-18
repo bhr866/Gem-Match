@@ -16,16 +16,16 @@ void report(const char* file, int line, const char* expr) {
     ++g_failed;
 }
 
-// 无三连的基准盘：每格 (r+c)%6+1，沿对角线同色，横竖都不会成三连。
+// 无三连的基准盘：每格 (3r+c)%6+1 —— 行内颜色循环、列里两色交替，横竖都不会成三连。
 const char* kBase =
     "12345612"
-    "23456123"
-    "34561234"
     "45612345"
-    "56123456"
-    "61234561"
     "12345612"
-    "23456123";
+    "45612345"
+    "12345612"
+    "45612345"
+    "12345612"
+    "45612345";
 
 // 用基准盘摆一个盘（可以逐行/逐格覆盖）。
 board make_base() {
@@ -84,6 +84,44 @@ static void test_cross_match() {
     s[8 * 2 + 1] = '1';
     CHECK(b.from_string(s));
     CHECK_EQ(b.find_erase(), 5);   // 3+3-1，共用格只算一次
+    // 形状：T（横段交点在其中间、竖段交点在端点）
+    CHECK(b.from_string(s));
+    auto gs = b.scan_groups();
+    CHECK_EQ(gs.size(), (std::size_t)1);
+    if (!gs.empty()) CHECK_EQ(gs[0].shape, 4);
+}
+
+// ---------- 形状：L / 十字（run 的组合） ----------
+static void test_shape_L() {
+    board b = make_base();
+    std::string s(kBase);
+    s[0] = s[1] = s[2] = '1';   // 横段 (0,0)-(0,2)
+    s[8] = '1';                 // 竖段 (0,0)-(2,0)，交点在两条的端点
+    CHECK(b.from_string(s));
+    auto gs = b.scan_groups();
+    CHECK_EQ(gs.size(), (std::size_t)1);
+    if (!gs.empty()) {
+        CHECK_EQ(gs[0].shape, 3);
+        CHECK_EQ(gs[0].cells.size(), (std::size_t)5);
+    }
+}
+
+static void test_shape_cross() {
+    board b = make_base();
+    std::string s(kBase);
+    // 横段 row2 cols0-2，竖段 col1 rows0-4，交点在两条的中间 → 十字
+    s[16] = s[17] = s[18] = '1';
+    s[1] = '1';
+    s[9] = '1';
+    s[25] = '1';
+    s[33] = '1';
+    CHECK(b.from_string(s));
+    auto gs = b.scan_groups();
+    CHECK_EQ(gs.size(), (std::size_t)1);
+    if (!gs.empty()) {
+        CHECK_EQ(gs[0].shape, 5);
+        CHECK_EQ(gs[0].cells.size(), (std::size_t)7);
+    }
 }
 
 // ---------- 3) 四连 ----------
@@ -194,6 +232,8 @@ int main() {
 
     test_invalid_swap();
     test_cross_match();
+    test_shape_L();
+    test_shape_cross();
     test_four_in_row();
     test_boundary();
     test_drop();

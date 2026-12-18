@@ -22,9 +22,13 @@ struct eranode {
     int x, y;
 };
 
-// 一组匹配。现在只有直线，将来 L/T/十字 也是往 cells 里塞格子，只是 shape 不同。
+// 一组匹配：由 1 条或多条共用格子的 run 组成。
+// shape 由 run 的数量和交点位置决定：
+//   0=三连 1=四连 2=五连及以上
+//   3=L（横竖两条都交在端点） 4=T（一条中间、一条端点）
+//   5=十字（横竖都交在中间）   6=复杂形状（3 条以上，环等可从这里扩展）
 struct groupe {
-    int shape;                  // 0=三连 1=四连 2=五连及以上 3=L 4=T 5=十字
+    int shape;
     int color;
     std::vector<eranode> cells;
 };

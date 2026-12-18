@@ -14,6 +14,8 @@ static int sel_x = -1, sel_y = -1;
 // ===== 计分规则（想改数值只动这里）=====
 static const unsigned kPerGem = 10;   // 每消掉一格的基础分
 // 连击倍率：第 k 轮得分 = 格数 × kPerGem × k
+// L/T/十字 每个组的额外奖励分（同样乘连击倍率）
+static const unsigned kSpecialBonus = 50;
 // 级联保护上限：正常一局最多 2~3 轮，50 是防止极端情况卡死（赛题要求有保护上限）
 static const unsigned kMaxCascade = 50;
 
@@ -141,8 +143,8 @@ MoveResult game::try_swap_with_events(int r1, int c1, int r2, int c2) {
     sw.grid = snapshot_board(game::b);
     res.stages.push_back(sw);
 
-    auto runs = game::b.scan_runs();
-    if (runs.empty()) {
+    auto groups = game::b.scan_groups();
+    if (groups.empty()) {
         // 没三连 → 撤回交换，棋盘回到原样，不计步也不计分
         game::b.swap(r1, c1, r2, c2);
         game::last_combo = 0;
@@ -162,23 +164,22 @@ MoveResult game::try_swap_with_events(int r1, int c1, int r2, int c2) {
     unsigned combo = 0;
     unsigned guard = 0;
 
-    while (!runs.empty()) {
+    while (!groups.empty()) {
         ++combo;
 
-        // 阶段：消除（记录被消掉的格子）
+        // 阶段：消除（记录被消掉的格子；L/T/十字 一组会包含多条 run 合并后的格子）
         Stage er;
         er.type = Stage::ERASE;
-        for (const auto& r : runs) {
-            for (int k = 0; k < r.len; k++) {
-                int x = r.row + (r.dir == 1 ? k : 0);
-                int y = r.col + (r.dir == 0 ? k : 0);
-                er.cells.push_back(eranode{game::b.gem_at(x, y), x, y});
-            }
+        unsigned special = 0;
+        for (const auto& g : groups) {
+            for (const auto& e : g.cells) er.cells.push_back(e);
+            if (g.shape >= 3) ++special;   // 3=L 4=T 5=十字
         }
         int m = game::b.find_erase();
         er.grid = snapshot_board(game::b);
         res.stages.push_back(er);
         res.score_delta += (unsigned)m * kPerGem * combo;
+        res.score_delta += special * kSpecialBonus * combo;   // 特殊形状奖励
 
         // 阶段：下落 + 填充
         game::b.drop();
@@ -194,7 +195,7 @@ MoveResult game::try_swap_with_events(int r1, int c1, int r2, int c2) {
         res.stages.push_back(rf);
 
         if (++guard >= kMaxCascade) break;   // 保护上限，防止极端情况卡死
-        runs = game::b.scan_runs();
+        groups = game::b.scan_groups();
     }
 
     res.combo = combo;

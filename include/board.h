@@ -43,7 +43,8 @@ public:
     std::string to_string() const;
     // 从字符串摆盘（空白字符忽略）。字符数不对或有非法字符返回 false，且不修改棋盘。
     bool from_string(const std::string& s);
-    std::vector<run> scan_runs() const;  // 唯一的扫描实现：扫出所有 >= kMatchLen 的连续段
+    std::vector<run> scan_runs() const;      // 扫出所有 >= kMatchLen 的连续段
+    std::vector<groupe> scan_groups() const; // 段合并成组并判定形状（L/T/十字）
     bool has_match() const;     // 只读：当前棋盘有没有三连（不消除）
     bool has_valid_move();      // 有没有能形成三连的相邻交换（死局检测）
 };
