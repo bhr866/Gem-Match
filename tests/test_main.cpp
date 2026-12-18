@@ -414,6 +414,21 @@ static void test_level_select_api() {
     CHECK_EQ(g.get_score(), 100u);
 }
 
+// 死局检测要包含白色（7 号）宝石：只靠 7 连通能形成的交换也算“有解”
+static void test_deadlock_includes_flood() {
+    board b = make_base();
+    std::string s(kBase);
+    s[0] = s[1] = '7';   // (0,0)(0,1)
+    s[10] = '7';         // (1,2)：把 (0,2) 和它交换就能连成 3 个 7
+    CHECK(b.from_string(s));
+    CHECK(!b.has_match());           // 初始没有可消组
+
+    b.swap(0, 2, 1, 2);
+    CHECK(b.has_match());            // 只靠 7 连通就判为有解
+    b.swap(0, 2, 1, 2);
+    CHECK(b.has_valid_move());       // 死局检测把 7 的情况也算进去
+}
+
 int main() {
     std::printf("== core_tests ==\n");
 
@@ -424,6 +439,7 @@ int main() {
     test_flood_group();
     test_flood_diagonal_no_match();
     test_initial_boards();
+    test_deadlock_includes_flood();
     test_undo();
     test_flood_bonus();
     test_four_in_row();
