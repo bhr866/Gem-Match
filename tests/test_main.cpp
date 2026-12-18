@@ -53,7 +53,7 @@ static void test_invalid_swap() {
     CHECK(!ok);
     CHECK_EQ(b->to_string(), before);
     CHECK_EQ(g.get_moves(), 0u);
-    CHECK_EQ(g.get_score(), 0u);
+    CHECK_EQ(g.get_score(), 100u);   // 等级 1：开局 100 分
 
     // 无效交换也要给出「换过去 + 换回来」两段 SWAP 事件，界面才能播动画
     game g2;
@@ -273,7 +273,7 @@ static void test_valid_swap_scores() {
     CHECK(r.score_delta >= 30);   // 3 格 × 10 分 × 第 1 轮
     CHECK(r.combo >= 1);
     CHECK_EQ(g.get_moves(), 1u);
-    CHECK_EQ(g.get_score(), r.score_delta);
+    CHECK_EQ(g.get_score(), 100u + r.score_delta);   // 初始 100 + 本次得分
 }
 
 // ---------- 9) 序列化：解析失败不能改坏棋盘 ----------
@@ -285,6 +285,32 @@ static void test_from_string_rejects_bad_input() {
     CHECK(!b.from_string(std::string(65, '1')));
     CHECK_EQ(b.to_string(), before);
     CHECK(b.from_string(before));
+}
+
+// ---------- 等级 1：开局 100 分，每秒 -10，低于 0 结束 ----------
+static void test_level1_drain() {
+    game g;
+    CHECK_EQ(g.get_level(), 1);
+    CHECK_EQ(g.get_score(), 100u);
+    CHECK(!g.is_over());
+
+    g.advance_time(999);
+    CHECK_EQ(g.get_score(), 100u);   // 不足一秒不扣
+    g.advance_time(1);
+    CHECK_EQ(g.get_score(), 90u);
+
+    g.advance_time(9000);            // 共满 10 秒 → 0
+    CHECK_EQ(g.get_score(), 0u);
+    CHECK(!g.is_over());             // 刚好 0，还没低于 0
+
+    g.advance_time(1000);            // 再扣一次会变负 → 结束
+    CHECK(g.is_over());
+    CHECK_EQ(g.get_score(), 0u);
+
+    // 结束后不再接受交换，棋盘不变
+    std::string before = g.get_board()->to_string();
+    CHECK(!g.try_swap(0, 0, 0, 1));
+    CHECK_EQ(g.get_board()->to_string(), before);
 }
 
 int main() {
@@ -304,6 +330,7 @@ int main() {
     test_refill();
     test_cascade();
     test_valid_swap_scores();
+    test_level1_drain();
     test_from_string_rejects_bad_input();
 
     if (g_failed == 0) {

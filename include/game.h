@@ -15,6 +15,11 @@ class game {
     unsigned last_combo;   // 最近一次交换的连击数
     bool dead;             // 死局：没有任何能形成三连的交换
 
+    // ===== 等级 / 计时 =====
+    int level;             // 当前等级
+    unsigned elapsed_ms;   // 当前这一秒已经过去的毫秒
+    bool over;             // 游戏结束：分数被扣到低于 0
+
     public:
     game();
     ~game();
@@ -32,6 +37,9 @@ class game {
     void tick();
     unsigned long long get_tick();
     std::pair<unsigned, unsigned> get_pos();
+    // 推进真实时间（毫秒）：按等级规则每秒扣分，分数 < 0 时结束游戏。
+    // 控制台版在 run() 里按经过时间调用，GUI 在定时器里调用。
+    void advance_time(unsigned ms);
 
     // ===== 只读状态（UI/HUD 用）=====
     unsigned get_score() const { return score; }
@@ -39,6 +47,8 @@ class game {
     unsigned get_max_combo() const { return max_combo; }
     unsigned get_last_combo() const { return last_combo; }
     bool is_dead() const { return dead; }
+    bool is_over() const { return over; }
+    int get_level() const { return level; }
 };
 
 void init();

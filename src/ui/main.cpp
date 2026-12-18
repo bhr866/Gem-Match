@@ -158,10 +158,14 @@ void render(HDC hdc) {
     char buf[128];
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, RGB(0xE8, 0xE8, 0xE8));
-    sprintf(buf, "Score: %u    Moves: %u    MaxCombo: x%u",
-            ui.g->get_score(), ui.g->get_moves(), ui.g->get_max_combo());
+    sprintf(buf, "Lv.%d   Score: %u   Moves: %u   MaxCombo: x%u",
+            ui.g->get_level(), ui.g->get_score(), ui.g->get_moves(), ui.g->get_max_combo());
     TextOutA(hdc, MARGIN, 14, buf, (int)strlen(buf));
-    if (ui.g->is_dead()) {
+    if (ui.g->is_over()) {
+        SetTextColor(hdc, RGB(0xFF, 0x64, 0x64));
+        const char* msg = "GAME OVER - press R to restart";
+        TextOutA(hdc, MARGIN, 34, msg, (int)strlen(msg));
+    } else if (ui.g->is_dead()) {
         SetTextColor(hdc, RGB(0xFF, 0x64, 0x64));
         const char* msg = "No moves left - press R to restart";
         TextOutA(hdc, MARGIN, 34, msg, (int)strlen(msg));
@@ -352,12 +356,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_TIMER:
             if (wp == TIMER_ID) {
+                static ULONGLONG last = GetTickCount64();
+                ULONGLONG now = GetTickCount64();
+                ui.g->advance_time((unsigned)(now - last));   // 按真实时间扣分
+                last = now;
                 advance_anim();
                 InvalidateRect(hwnd, NULL, FALSE);
             }
             return 0;
         case WM_LBUTTONDOWN: {
             if (ui.animating) return 0;
+            if (ui.g->is_over()) return 0;
             int n = (int)ui.display.size();
             int mx = LOWORD(lp), my = HIWORD(lp);
             int c = (mx - MARGIN) / CELL;

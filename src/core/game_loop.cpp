@@ -21,6 +21,15 @@ static const unsigned kFloodBonus = 100;
 // 级联保护上限：正常一局最多 2~3 轮，50 是防止极端情况卡死（赛题要求有保护上限）
 static const unsigned kMaxCascade = 50;
 
+// ===== 等级配置（以后加等级往表里加一行）=====
+struct level_cfg {
+    unsigned start_score;     // 开局分数
+    unsigned drain_per_sec;   // 每秒扣多少分
+};
+static const level_cfg kLevels[] = {
+    { 100, 10 },   // 等级 1：100 分起步，每秒 -10，低于 0 结束
+};
+
 game* get_main_game() {
     return &_game;
 }
@@ -28,10 +37,13 @@ game* get_main_game() {
 game::game() {
     game::cursor_x = game::cursor_y = 0;
     game::_tick = 0;
-    game::score = 0;
+    game::level = 1;
+    game::score = kLevels[0].start_score;
     game::moves = 0;
     game::max_combo = 0;
     game::last_combo = 0;
+    game::elapsed_ms = 0;
+    game::over = false;
     game::dead = !game::b.has_valid_move();   // 开局就该有解
 }
 
@@ -61,6 +73,10 @@ bool game::update() {
     _game.tick();
 
     KeyCode k = poll_key();
+
+    // 游戏结束后只接受 R（重开）和退出键
+    if (game::over && k != KEY_R && k != KEY_ESC && k != KEY_Q) return true;
+
     switch (k) {
         // -------- 方向键移动光标 + 越界检查 --------
         case KEY_UP:
@@ -93,10 +109,13 @@ bool game::update() {
         // -------- R 重开局 --------
         case KEY_R:
             game::b.reset();
-            game::score = 0;
+            game::level = 1;
+            game::score = kLevels[0].start_score;
             game::moves = 0;
             game::max_combo = 0;
             game::last_combo = 0;
+            game::elapsed_ms = 0;
+            game::over = false;
             game::dead = !game::b.has_valid_move();
             sel_x = -1;
             sel_y = -1;
@@ -132,10 +151,29 @@ bool game::try_swap(int r1, int c1, int r2, int c2) {
     return res.valid;
 }
 
+// 推进真实时间：按等级规则每秒扣分；分数扣到 < 0 就结束游戏。
+void game::advance_time(unsigned ms) {
+    if (game::over) return;
+    game::elapsed_ms += ms;
+
+    const unsigned drain = kLevels[game::level - 1].drain_per_sec;
+    while (game::elapsed_ms >= 1000) {
+        game::elapsed_ms -= 1000;
+        if (game::score >= drain) {
+            game::score -= drain;
+        } else {
+            game::score = 0;   // 显示用；语义上这一秒已经扣到负数
+            game::over = true;
+            break;
+        }
+    }
+}
+
 // 带动画事件版：规则/计分与 try_swap 完全一致，只是把每个阶段
 // （交换→消除→下落→填充）的棋盘快照记录下来，返回给 UI 逐段播放动画。
 MoveResult game::try_swap_with_events(int r1, int c1, int r2, int c2) {
     MoveResult res;
+    if (game::over) return res;                          // 游戏结束，不再接受操作
     if (game::b.swap(r1, c1, r2, c2) != 0) return res;   // 越界 / 不相邻 / 同格
 
     // 阶段 1：交换
@@ -224,10 +262,12 @@ void game::render() {
 
     // ===== 第一步：HUD（三行，位置固定，棋盘才好算偏移）=====
     std::printf("方向键移动 · 空格选中/交换 · R 重开 · ESC 退出\n");
-    std::printf("分数: %-6u 步数: %-4u 最高连击: x%-3u", game::score, game::moves, game::max_combo);
+    std::printf("等级: %d 分数: %-6u 步数: %-4u 最高连击: x%-3u", game::level, game::score, game::moves, game::max_combo);
     if (game::last_combo > 1) std::printf(" 本轮连击: x%u", game::last_combo);
     std::printf("\n");
-    if (game::dead)
+    if (game::over)
+        std::printf("[状态] 游戏结束，按 R 重新开始\n");
+    else if (game::dead)
         std::printf("[状态] 没有能消除的交换了，按 R 重新开局\n");
     else if (sel_x >= 0 && sel_y >= 0)
         std::printf("[状态] 已选中 (%d,%d)，移到相邻格按空格交换\n", sel_x, sel_y);
@@ -276,10 +316,15 @@ void game::run() {
     // 先渲染第一帧（显示棋盘 + 光标），再进入循环
     game::render();
 
-    while (game::loop()) {
+    auto last = std::chrono::steady_clock::now();
+    while (true) {
+        auto now = std::chrono::steady_clock::now();
+        unsigned ms = (unsigned)std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count();
+        last = now;
+        game::advance_time(ms);          // 用真实经过的时间扣分
+        if (!game::loop()) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
-
     // 退出前再渲染一次，确保光标位置和状态正确
     game::render();
 }
