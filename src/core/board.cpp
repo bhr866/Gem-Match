@@ -107,3 +107,32 @@ bool board::has_valid_move() {
     }
     return false;
 }
+
+// -------- 序列化：测试摆盘 / 存档 / 复现 --------
+std::string board::to_string() const {
+    std::string s;
+    s.reserve((std::size_t)size * (size + 1));
+    for (int i = 0; i < size; i++) {
+        for (int j = 0; j < size; j++) s.push_back((char)('0' + B[i][j]));
+        s.push_back('\n');
+    }
+    return s;
+}
+
+bool board::from_string(const std::string& s) {
+    // 先校验再写：校验失败时棋盘保持原样，不会出现"改了一半"的状态。
+    std::vector<int> vals;
+    vals.reserve((std::size_t)size * size);
+    for (char ch : s) {
+        if (ch == '\n' || ch == '\r' || ch == ' ' || ch == '\t') continue;
+        if (ch < '0' || ch > (char)('0' + kGemTypes)) return false;
+        if ((int)vals.size() >= size * size) return false;   // 字符多了
+        vals.push_back(ch - '0');
+    }
+    if ((int)vals.size() != size * size) return false;       // 字符少了
+
+    for (int i = 0; i < size; i++)
+        for (int j = 0; j < size; j++)
+            B[i][j] = vals[(std::size_t)(i * size + j)];
+    return true;
+}

@@ -5,24 +5,24 @@
     {
       "name": "debug",
       "displayName": "MinGW Debug",
-      "description": "日常调试：带测试、不开 GUI",
+      "description": "日常调试：带测试和图形界面",
       "generator": "MinGW Makefiles",
       "binaryDir": "${sourceDir}/build/debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "BUILD_GUI": "OFF",
+        "BUILD_GUI": "ON",
         "BUILD_TESTS": "ON"
       }
     },
     {
       "name": "release",
       "displayName": "MinGW Release",
-      "description": "交作业/演示用：-O2",
+      "description": "交作业/演示用：-O2，带 GUI",
       "generator": "MinGW Makefiles",
       "binaryDir": "${sourceDir}/build/release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "BUILD_GUI": "OFF",
+        "BUILD_GUI": "ON",
         "BUILD_TESTS": "ON"
       }
     }

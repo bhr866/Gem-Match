@@ -3,6 +3,7 @@
 #include <vector>
 #include <queue>
 #include <random>
+#include <string>
 #include "match.h"
 
 class board {
@@ -37,6 +38,11 @@ public:
     // ===== 辅助 =====
     int get_size() const { return size; }
     int gem_at(int row, int col) const { return B[row][col]; }  // 只读查询
+    // ===== 序列化：测试摆盘 / 存档 / 复现用 =====
+    // 每行 size 个字符，'0'=空位，'1'..'6'=宝石；行尾换行。
+    std::string to_string() const;
+    // 从字符串摆盘（空白字符忽略）。字符数不对或有非法字符返回 false，且不修改棋盘。
+    bool from_string(const std::string& s);
     std::vector<run> scan_runs() const;  // 唯一的扫描实现：扫出所有 >= kMatchLen 的连续段
     bool has_match() const;     // 只读：当前棋盘有没有三连（不消除）
     bool has_valid_move();      // 有没有能形成三连的相邻交换（死局检测）
