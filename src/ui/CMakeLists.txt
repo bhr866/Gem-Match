@@ -1,7 +1,9 @@
-# 第 13 周由界面负责人填写。
-# 这里要定义一个链接 core 的可执行目标（例如 gem_crush_gui），
-# 第三方 GUI 库通过 find_package 或 add_subdirectory 引入，不要写死绝对路径。
+# 图形界面版（当前为 Win32 GDI demo，无第三方依赖）
+# 之后替换成 raylib 时，只改这里的链接库，源码里的渲染调用整体替换。
+file(GLOB UI_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
 
-message(FATAL_ERROR
-    "BUILD_GUI=ON，但 src/ui 还没有实现。\n"
-    "现在请用 -DBUILD_GUI=OFF（或直接 cmake --preset debug）构建核心与控制台版。")
+add_executable(spring5_ui ${UI_SOURCES})
+target_link_libraries(spring5_ui PRIVATE core gdi32 user32)
+target_compile_options(spring5_ui PRIVATE -Wall -Wextra -Wpedantic)
+# 静态链接 gcc/c++ 运行时，让 exe 双击即可运行（不依赖 PATH 里的 mingw64\bin）
+target_link_options(spring5_ui PRIVATE -static-libgcc -static-libstdc++)
