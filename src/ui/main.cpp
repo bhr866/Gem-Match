@@ -31,6 +31,8 @@ constexpr int kMenuH  = 780;   // 主菜单客户区高
 constexpr int kGameW  = 660;   // 游戏客户区宽
 constexpr int kGameH  = 800;   // 游戏客户区高
 constexpr UINT_PTR kTimerId = 1;
+constexpr UINT kFrameMs = 8;    // 动画帧间隔：约 120 FPS（原 16ms ≈ 60 FPS；可改 4 ≈ 250 FPS）
+constexpr UINT kIdleMs = 100;   // 静止时的低频定时器（只用来检测每秒扣分）
 
 // 系统显示缩放（如 200% 时为 2.0）。程序按逻辑坐标布局，
 // 输出到屏幕时整体乘上该比例，避免被 Windows 位图拉伸导致发虚。
@@ -3186,7 +3188,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kTimerId) {
             DWORD now = GetTickCount();
             double dt = (prevTick == 0)
-                            ? 0.016
+                            ? (double)kFrameMs / 1000.0
                             : (double)(now - prevTick) / 1000.0;
             // 空闲定时器为 100ms；只限制极端卡顿后的动画跳变，
             // 不能把正常的空闲计时间隔截断，否则积分衰减会变慢。
@@ -3208,8 +3210,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
 
             // 有动画/特效时 60Hz；静止对局只保留低频积分衰减检测。
-            static DWORD timerInterval = 16;
-            DWORD wantInterval = (oldMotion || newMotion) ? 16u : 100u;
+            static DWORD timerInterval = kFrameMs;
+            DWORD wantInterval = (oldMotion || newMotion) ? kFrameMs : kIdleMs;
             if (wantInterval != timerInterval) {
                 timerInterval = wantInterval;
                 SetTimer(hwnd, kTimerId, timerInterval, nullptr);
@@ -3248,7 +3250,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
                     dragFired = true;
                     if (startPlayerSwap(dragR, dragC, tr, tc)) {
-                        SetTimer(hwnd, kTimerId, 16, nullptr);
+                        SetTimer(hwnd, kTimerId, kFrameMs, nullptr);
                         InvalidateRect(hwnd, nullptr, FALSE);
                     }
                 }
@@ -3293,7 +3295,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         int my = (int)((short)HIWORD(lp) / g_scale + 0.5);
 
         // 任何点击都立即恢复高频计时，避免空闲降频后按钮/交换慢半拍。
-        SetTimer(hwnd, kTimerId, 16, nullptr);
+        SetTimer(hwnd, kTimerId, kFrameMs, nullptr);
 
         if (ui.state == AppState::Menu) {
             MenuChrome mc = menuChrome(kMenuW, kMenuH);
@@ -3365,7 +3367,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
 
         // 点击后立即恢复高频定时器；若没有动画，下一帧会自动降回低频。
-        SetTimer(hwnd, kTimerId, 16, nullptr);
+        SetTimer(hwnd, kTimerId, kFrameMs, nullptr);
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
@@ -3486,7 +3488,7 @@ int main(int argc, char** argv) {
     ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
     timeBeginPeriod(1);
-    SetTimer(hwnd, kTimerId, 16, nullptr);
+    SetTimer(hwnd, kTimerId, kFrameMs, nullptr);
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
