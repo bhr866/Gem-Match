@@ -99,7 +99,7 @@ int board::swap(int a1, int b1, int a2, int b2){
 void board::drop() {
     for (int col = 0; col < size; col++) {
         int write = size - 1;  // 写指针：往当前列底部写
-        for (int read = size - 1; read >= 0; read--) {
+        for (int read = size - 1; read >= 0; read--) {//双指针
             if (B[read][col] != 0) {
                 B[write][col] = B[read][col];
                 if (read != write) B[read][col] = 0;  // 原位置0（非0位覆盖的不用置，下面会自动补）

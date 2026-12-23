@@ -11,13 +11,7 @@ game _game;
 // 同文件的 update() 和 render() 都能访问，但对外完全隐藏。
 static int sel_x = -1, sel_y = -1;
 
-// ===== 计分规则（想改数值只动这里）=====
-static const unsigned kPerGem = 10;   // 每消掉一格的基础分
-// 连击倍率：第 k 轮得分 = 格数 × kPerGem × k
-// L/T/十字 每个组的额外奖励分（同样乘连击倍率）
-static const unsigned kSpecialBonus = 50;
-// 洪水组（7 号宝石连通 >=3）的额外奖励分
-static const unsigned kFloodBonus = 100;
+// ===== 计分规则常量在 game.h（kPerGem / kSpecialBonus / kFloodBonus）=====
 // 级联保护上限：正常一局最多 2~3 轮，50 是防止极端情况卡死（赛题要求有保护上限）
 static const unsigned kMaxCascade = 50;
 
@@ -104,6 +98,12 @@ bool game::undo() {
     game::dead = s.dead;
     if (game::undo_left > 0) --game::undo_left;   // -1 表示无限
     return true;
+}
+
+bool game::can_undo() const {
+    if (game::over || game::won) return false;
+    if (game::undo_left == 0) return false;
+    return !game::undo_stack.empty();
 }
 
 // 过关后进入下一关；没有下一关返回 false

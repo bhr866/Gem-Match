@@ -119,20 +119,7 @@ struct ShockRing {
     COLORREF color = RGB(255, 255, 255);
 };
 
-// 难度：只影响「初始积分 / 每秒衰减 / 撤销次数」，不碰底层
-struct DiffCfg {
-    const char* name;
-    const char* tag;
-    int startScore;
-    int decay;
-    int undoLeft;
-};
-
-const DiffCfg kDiffs[3] = {
-    { "简单", "悠闲度假", 900,  8, 3 },
-    { "困难", "海风渐起", 520, 24, 2 },
-    { "地狱", "风暴将至", 260, 38, 1 }
-};
+// 关卡/难度数据统一来自 core：game::get_level_count() / get_level_cfg(lv) / load_level(lv)
 
 // ===================== 配色 =====================
 // 天空（清澈分层，不做大范围柔光）
@@ -181,7 +168,7 @@ const GemStyle kGems[8] = {
 struct UiState {
     game* g = nullptr;
     AppState state = AppState::Menu;
-    int diff = 0;
+    int levelSel = 0;   // 菜单里选中的关卡下标（0 基）
 
     // 棋盘
     std::vector<std::vector<int>> dispBoard;
@@ -195,20 +182,8 @@ struct UiState {
     bool animating = false;
     double introT = 1.0;   // 开局宝石下落入场，1 = 已落定
     int comboIdx = 0;
-    bool pendingValid = false;
-    std::string pendingUndoStr;
-    int pendingUndoScore = 0;
 
-    // 撤销
-    std::string undoStr;
-    int undoScore = 0;
-    bool undoValid = false;
-    int undoLeft = 3;
-
-    // 计分
-    int score = 0;
-    int startScore = 800;
-    double decayAcc = 0.0;
+    // 计分/结束状态：以 core 的 game 为准，这里只镜像方便绘制
     bool scoreDead = false;
     bool noMove = false;
 
@@ -868,9 +843,13 @@ void drawAmbient(HDC dc, int w, int h) {
 }
 
 // ===================== 几何布局 =====================
+int levelCount() {
+    return (ui.g != nullptr) ? ui.g->get_level_count() : 1;
+}
+
 struct MenuChrome {
     Rect panel;
-    Rect diff[3];
+    Rect diff[8];
     Rect start;
 };
 
@@ -884,11 +863,17 @@ MenuChrome menuChrome(int w, int h) {
     m.panel.w = panelW;
     m.panel.h = panelH;
 
-    const int tileW = 164, tileH = 104, gap = 14;
-    int total = tileW * 3 + gap * 2;
+    int n = levelCount();
+    if (n < 1) n = 1;
+    if (n > 8) n = 8;
+    const int gap = 10;
+    const int avail = panelW - 44;
+    const int tileW = (avail - gap * (n - 1)) / n;
+    const int tileH = 108;
+    int total = tileW * n + gap * (n - 1);
     int tx = m.panel.x + (panelW - total) / 2;
-    int ty = m.panel.y + 66;
-    for (int i = 0; i < 3; ++i) {
+    int ty = m.panel.y + 64;
+    for (int i = 0; i < n; ++i) {
         m.diff[i].x = tx + i * (tileW + gap);
         m.diff[i].y = ty;
         m.diff[i].w = tileW;
@@ -1657,13 +1642,15 @@ void drawMenu(HDC dc, int w, int h) {
                 mc.panel.x + mc.panel.w, mc.panel.y + mc.panel.h,
                 22, kCardEdge, 2);
 
-    drawTextC(dc, w / 2, mc.panel.y + 24, "选 择 难 度", kInkDeep, 21, true);
+    drawTextC(dc, w / 2, mc.panel.y + 24, "选 择 关 卡", kInkDeep, 21, true);
 
-    // 三张难度卡
+    // 关卡卡片：数值全部来自 core 的 get_level_cfg()
     char buf[128];
-    for (int i = 0; i < 3; ++i) {
+    char title[32];
+    const int n = levelCount();
+    for (int i = 0; i < n; ++i) {
         const Rect& r = mc.diff[i];
-        bool on = (ui.diff == i);
+        bool on = (ui.levelSel == i);
         bool hover = (ui.hoverMenu == i);
 
         COLORREF bg = on ? RGB(0xFF, 0xF2, 0xEA)
@@ -1675,36 +1662,50 @@ void drawMenu(HDC dc, int w, int h) {
         fillRound(dc, r.x, r.y, r.x + r.w, r.y + r.h, 16, bg);
         strokeRound(dc, r.x, r.y, r.x + r.w, r.y + r.h, 16, edge, on ? 3 : 2);
 
-        drawTextC(dc, r.x + r.w / 2, r.y + 16, kDiffs[i].name,
-                  on ? RGB(0xC2, 0x55, 0x3B) : kInkDeep, 24, true);
-        drawTextC(dc, r.x + r.w / 2, r.y + 52, kDiffs[i].tag, kInkSoft, 13);
+        const level_cfg& c = ui.g->get_level_cfg(i + 1);
 
-        std::snprintf(buf, sizeof(buf), "初始 %d · 每秒 -%d · 撤销 %d",
-                      kDiffs[i].startScore, kDiffs[i].decay, kDiffs[i].undoLeft);
-        drawTextC(dc, r.x + r.w / 2, r.y + 74, buf,
-                  on ? RGB(0xA8, 0x5C, 0x44) : RGB(0x6C, 0x8E, 0x9A), 11, true);
+        std::snprintf(title, sizeof(title), "第 %d 关", i + 1);
+        drawTextC(dc, r.x + r.w / 2, r.y + 10, title,
+                  on ? RGB(0xC2, 0x55, 0x3B) : kInkDeep, 19, true);
+
+        if (c.target_score > 0) std::snprintf(buf, sizeof(buf), "过关 %u", c.target_score);
+        else std::snprintf(buf, sizeof(buf), "无限模式");
+        drawTextC(dc, r.x + r.w / 2, r.y + 38, buf,
+                  on ? RGB(0xA8, 0x5C, 0x44) : RGB(0x6C, 0x8E, 0x9A), 12, true);
+
+        std::snprintf(buf, sizeof(buf), "每秒 -%u", c.drain_per_sec);
+        drawTextC(dc, r.x + r.w / 2, r.y + 56, buf, kInkSoft, 11);
+
+        if (c.move_limit > 0) std::snprintf(buf, sizeof(buf), "步数 %d", c.move_limit);
+        else std::snprintf(buf, sizeof(buf), "步数不限");
+        drawTextC(dc, r.x + r.w / 2, r.y + 72, buf, kInkSoft, 11);
+
+        if (c.undo_limit < 0) std::snprintf(buf, sizeof(buf), "撤销无限");
+        else if (c.undo_limit == 0) std::snprintf(buf, sizeof(buf), "禁止撤销");
+        else std::snprintf(buf, sizeof(buf), "撤销 %d 次", c.undo_limit);
+        drawTextC(dc, r.x + r.w / 2, r.y + 88, buf, kInkSoft, 11);
 
         if (on) {
             // 选中角标
-            fillRound(dc, r.x + r.w - 38, r.y + 8, r.x + r.w - 14, r.y + 32, 12, kCoral);
-            drawTextC(dc, r.x + r.w - 26, r.y + 11, "✓", RGB(0xFF, 0xFF, 0xFF), 13, true);
+            fillRound(dc, r.x + r.w - 34, r.y + 6, r.x + r.w - 12, r.y + 28, 11, kCoral);
+            drawTextC(dc, r.x + r.w - 23, r.y + 8, "✓", RGB(0xFF, 0xFF, 0xFF), 12, true);
         }
     }
 
     // 开始按钮
-    bool startHover = (ui.hoverMenu == 3);
+    bool startHover = (ui.hoverMenu == n);
     drawButtonBase(dc, mc.start, "开 始 游 戏", startHover, false, kCoral, true);
 
-    // 规则说明（含第 7 颗恶鬼宝石）
+    // 规则说明（和 core 实现保持一致）
     int ry = mc.panel.y + 278;
-    drawTextC(dc, w / 2, ry, "横、竖连成 3 颗以上必消除，相交的三连会一起结算（四连、五连也算）",
+    drawTextC(dc, w / 2, ry, "横、竖连成 3 颗以上必消除；相交的横竖段合并结算（L / T / 十字）",
               RGB(0x3C, 0x6E, 0x7C), 14);
-    drawTextC(dc, w / 2, ry + 23, "黑色「恶鬼宝石」能当任意颜色，只有它能凑 L 型 / T 型（≥5 颗才消）",
+    drawTextC(dc, w / 2, ry + 23, "黑色「洪水宝石」：上下左右连成 3 颗即整组消除（任意形状）",
               RGB(0x2E, 0x3A, 0x46), 14, true);
-    std::snprintf(buf, sizeof(buf), "三颗 150 分，一轮消得越多奖励越高；积分每秒 -%d，归零即结束",
-                  kDiffs[ui.diff].decay);
+    std::snprintf(buf, sizeof(buf), "每颗 %u 分 × 连击轮次；L/T/十字 每组 +%u，洪水组 +%u",
+                  kPerGem, kSpecialBonus, kFloodBonus);
     drawTextC(dc, w / 2, ry + 46, buf, RGB(0x3C, 0x6E, 0x7C), 14);
-    drawTextC(dc, w / 2, ry + 69, "游戏内可撤销、可提示，海风会帮你找路",
+    drawTextC(dc, w / 2, ry + 69, "每秒按关卡扣分，归零即结束；游戏内可撤销、可提示",
               RGB(0x6C, 0x96, 0xA0), 13);
 
     // 底部操作提示
@@ -2193,6 +2194,9 @@ void drawBoardLayer(HDC dc, const GameChrome& gc) {
 void drawHud(HDC dc, const GameChrome& gc, int h) {
     (void)h;
     char buf[128];
+    const int curScore = ui.g ? (int)ui.g->get_score() : 0;
+    const level_cfg* cfg = ui.g ? &ui.g->get_level_cfg(ui.g->get_level()) : nullptr;
+    const int startScore = (cfg && cfg->start_score > 0) ? (int)cfg->start_score : 1;
 
     // 退出按钮（回主菜单）：实心深蓝，比小字清楚多了
     drawButtonBase(dc, gc.menu, "退出", ui.hoverGame == 3, false, kBtnMenu, true);
@@ -2204,11 +2208,17 @@ void drawHud(HDC dc, const GameChrome& gc, int h) {
     strokeRound(dc, sc.x, sc.y, sc.x + sc.w, sc.y + sc.h, 18, kCardEdge, 2);
 
     drawTextAt(dc, sc.x + 18, sc.y + 8, "积分", kInkSoft, 14);
+    if (cfg && cfg->target_score > 0) {
+        char tb[32];
+        std::snprintf(tb, sizeof(tb), "目标 %u", cfg->target_score);
+        drawTextAt(dc, sc.x + sc.w - 18 - textWidth(dc, tb, 13, false), sc.y + 8,
+                   tb, kInkSoft, 13);
+    }
 
-    std::snprintf(buf, sizeof(buf), "%d", ui.score);
+    std::snprintf(buf, sizeof(buf), "%d", curScore);
     COLORREF numColor = ui.scoreDead ? RGB(0xC2, 0x2F, 0x2F)
-                                     : (ui.score < ui.startScore / 3 ? RGB(0xC8, 0x55, 0x2E)
-                                                                    : kInkDeep);
+                                     : (curScore < startScore / 3 ? RGB(0xC8, 0x55, 0x2E)
+                                                                  : kInkDeep);
     drawTextAt(dc, sc.x + 62, sc.y + 6, buf, numColor, 30, true);
 
     // 剩余积分进度条：直观表现「时间在流失」
@@ -2217,12 +2227,10 @@ void drawHud(HDC dc, const GameChrome& gc, int h) {
     int by0 = sc.y + 54;
     int by1 = sc.y + 61;
     fillRound(dc, bx0, by0, bx1, by1, 4, RGB(0xE4, 0xEC, 0xEC));
-    double ratio = (ui.startScore > 0)
-                       ? clamp01((double)ui.score / (double)ui.startScore)
-                       : 0.0;
+    double ratio = clamp01((double)curScore / (double)startScore);
     int fw = (int)((bx1 - bx0) * ratio);
     if (fw > 4) {
-        bool lowScore = ui.score < ui.startScore / 3;
+        bool lowScore = curScore < startScore / 3;
         COLORREF bar = RGB(0x3E, 0xA8, 0x8A);
         if (lowScore) {
             // 不再使用正弦呼吸动画：低积分时它会强制整个游戏画面持续重绘。
@@ -2239,7 +2247,10 @@ void drawHud(HDC dc, const GameChrome& gc, int h) {
     strokeRound(dc, tc.x, tc.y, tc.x + tc.w, tc.y + tc.h, 18, kCardEdge, 2);
 
     drawTextAt(dc, tc.x + 18, tc.y + 10, "步数", kInkSoft, 13);
-    std::snprintf(buf, sizeof(buf), "%u", ui.g ? ui.g->get_moves() : 0u);
+    unsigned mv = ui.g ? ui.g->get_moves() : 0u;
+    int ml = ui.g ? ui.g->get_move_limit() : 0;
+    if (ml > 0) std::snprintf(buf, sizeof(buf), "%u/%d", mv, ml);
+    else std::snprintf(buf, sizeof(buf), "%u", mv);
     drawTextAt(dc, tc.x + 18, tc.y + 32, buf, kInkDeep, 24, true);
 
     drawTextAt(dc, tc.x + 108, tc.y + 10, "最高连击", kInkSoft, 13);
@@ -2250,11 +2261,17 @@ void drawHud(HDC dc, const GameChrome& gc, int h) {
 void drawFootButtons(HDC dc, const GameChrome& gc) {
     char buf[64];
 
-    std::snprintf(buf, sizeof(buf), "撤销 %d", ui.undoLeft);
-    bool undoDisabled = (ui.undoLeft <= 0 || !ui.undoValid);
+    int ulimit = ui.g ? ui.g->get_undo_limit() : 0;
+    int uleft = ui.g ? ui.g->get_undo_left() : 0;
+    if (ulimit < 0) std::snprintf(buf, sizeof(buf), "撤销 ∞");
+    else std::snprintf(buf, sizeof(buf), "撤销 %d", uleft);
+    bool undoDisabled = !(ui.g && ui.g->can_undo());
     drawButtonBase(dc, gc.undo, buf, ui.hoverGame == 0, undoDisabled, kBtnUndo, true);
 
-    drawButtonBase(dc, gc.restart, "重新开始", ui.hoverGame == 1, false, kBtnRestart, true);
+    const char* restartLabel =
+        (ui.g && ui.g->is_won() && ui.g->get_level() < ui.g->get_level_count())
+            ? "下一关" : "重新开始";
+    drawButtonBase(dc, gc.restart, restartLabel, ui.hoverGame == 1, false, kBtnRestart, true);
     drawButtonBase(dc, gc.hint, "提示", ui.hoverGame == 2, false, kBtnHint, true);
 
     // 底部一行小字：键位说明（放在按钮上方，不会被窗口裁掉）
@@ -2434,13 +2451,17 @@ void drawParticles() {
 }
 
 void drawOverlay(HDC dc, const GameChrome& gc) {
-    if (!ui.scoreDead && !ui.noMove) return;
+    if (ui.g == nullptr) return;
+    const bool won = ui.g->is_won();
+    const bool over = ui.g->is_over();
+    const bool stuck = ui.g->is_dead() && !won && !over;
+    if (!won && !over && !stuck) return;
 
     int cx = gc.ox + gc.n * kCell / 2;
     int cy = gc.oy + gc.n * kCell / 2;
     char num[32];
 
-    if (ui.scoreDead) {
+    if (won || over) {
         const int pw = 430, ph = 226;
         int x0 = cx - pw / 2, y0 = cy - ph / 2;
 
@@ -2450,12 +2471,23 @@ void drawOverlay(HDC dc, const GameChrome& gc) {
         strokeRound(dc, x0, y0, x0 + pw, y0 + ph, 24,
                     mix(kCardEdge, kCoral, 0.28), 2);
 
-        drawTextC(dc, cx, y0 + 22, "本局结束 · 你已经很棒了",
-                  RGB(0xB9, 0x57, 0x3E), 24, true);
-        drawTextC(dc, cx, y0 + 58,
-                  ui.endPraise.empty() ? "休息一下，下一局会更顺手。"
-                                       : ui.endPraise.c_str(),
-                  kInk, 14);
+        const bool lastLevel = ui.g->get_level() >= ui.g->get_level_count();
+        if (won) {
+            drawTextC(dc, cx, y0 + 22,
+                      lastLevel ? "全部通关 · 太棒了" : "过关 · 太棒了",
+                      RGB(0xB9, 0x57, 0x3E), 24, true);
+            std::snprintf(num, sizeof(num), "达到目标 %u 分", ui.g->get_target_score());
+            drawTextC(dc, cx, y0 + 58, num, kInk, 14);
+        } else {
+            drawTextC(dc, cx, y0 + 22, "本局结束 · 你已经很棒了",
+                      RGB(0xB9, 0x57, 0x3E), 24, true);
+            const char* sub =
+                (ui.g->get_over_reason() == 2)
+                    ? "步数用完了，换一关或再来一次。"
+                    : (ui.endPraise.empty() ? "休息一下，下一局会更顺手。"
+                                            : ui.endPraise.c_str());
+            drawTextC(dc, cx, y0 + 58, sub, kInk, 14);
+        }
 
         struct StatItem { const char* label; int value; };
         StatItem items[4] = {
@@ -2480,8 +2512,12 @@ void drawOverlay(HDC dc, const GameChrome& gc) {
             drawTextC(dc, ix + cardW / 2, iy + 28, num, kInkDeep, 20, true);
         }
 
-        drawTextC(dc, cx, y0 + 170, "点下方绿色「重新开始」，或按 R 再来一局",
-                  RGB(0x4F, 0x7E, 0x78), 14, true);
+        if (won && !lastLevel)
+            drawTextC(dc, cx, y0 + 170, "点下方绿色「下一关」，或按 N 继续",
+                      RGB(0x4F, 0x7E, 0x78), 14, true);
+        else
+            drawTextC(dc, cx, y0 + 170, "点下方绿色「重新开始」，或按 R 再来一局",
+                      RGB(0x4F, 0x7E, 0x78), 14, true);
         drawTextC(dc, cx, y0 + 195, "ESC 返回菜单", RGB(0x8F, 0xAB, 0xB2), 12);
         return;
     }
@@ -2573,9 +2609,8 @@ void awardErase(const Stage& st) {
     int cells = (int)st.cells.size();
     if (cells <= 0) return;
 
-    int gain = cells * 50 * ui.comboIdx;
-    ui.score += gain;
-    ui.scorePeak = (std::max)(ui.scorePeak, ui.score);
+    // 分数由 core 统一结算；这里只用 core 的基础分公式算一个飘字显示值
+    int gain = cells * (int)kPerGem * ui.comboIdx;
     ui.bestGain = (std::max)(ui.bestGain, gain);
     ui.totalErased += cells;
 
@@ -2737,22 +2772,23 @@ const char* randomEndPraise() {
     return kGentle[rand() % 3];
 }
 
-void finishMove() {
-    if (ui.pendingValid) {
-        ui.undoStr = ui.pendingUndoStr;
-        ui.undoScore = ui.pendingUndoScore;
-        ui.undoValid = true;
-        ui.pendingValid = false;
-    }
-    if (ui.score <= 0) {
+// 把 core 的分数/结束状态同步成界面镜像（每帧以及走子结束时调用）
+void syncCoreState() {
+    if (ui.g == nullptr) return;
+    int sc = (int)ui.g->get_score();
+    if (sc > ui.scorePeak) ui.scorePeak = sc;
+
+    bool overNow = ui.g->is_over();
+    if (overNow && !ui.scoreDead) {
         ui.finalScore = ui.scorePeak;
-        ui.score = 0;
-        ui.scoreDead = true;
         ui.endPraise = randomEndPraise();
-        return;
     }
-    if (ui.g != nullptr && !ui.g->get_board()->has_valid_move())
-        ui.noMove = true;
+    ui.scoreDead = overNow;
+    ui.noMove = ui.g->is_dead() && !ui.g->is_won() && !overNow;
+}
+
+void finishMove() {
+    syncCoreState();
 }
 
 void advanceFrame(double dt) {
@@ -2781,22 +2817,13 @@ void advanceFrame(double dt) {
         ui.introT = std::min(1.0, ui.introT + dt / 0.42);
     }
 
-    // 计时器衰减（入场动画期间不扣时间）
+    // 计时扣分交给 core（按等级配置每秒扣分；入场动画期间不扣）
     if (ui.state == AppState::Game && ui.introT >= 1.0 &&
-        !ui.scoreDead && !ui.animating) {
-        ui.decayAcc += dt;
-        while (ui.decayAcc >= 1.0) {
-            ui.decayAcc -= 1.0;
-            ui.score -= kDiffs[ui.diff].decay;
-            if (ui.score <= 0) {
-                ui.finalScore = ui.scorePeak;
-                ui.score = 0;
-                ui.scoreDead = true;
-                ui.endPraise = randomEndPraise();
-                break;
-            }
-        }
+        !ui.animating && ui.g != nullptr &&
+        !ui.g->is_over() && !ui.g->is_won()) {
+        ui.g->advance_time((unsigned)(dt * 1000.0 + 0.5));
     }
+    syncCoreState();
 
     // 提示倒计时
     if (ui.hintTimer > 0.0) {
@@ -2925,13 +2952,8 @@ bool findMove(int& r1, int& c1, int& r2, int& c2) {
     return false;
 }
 
-void startGame() {
-    if (ui.g != nullptr) {
-        delete ui.g;
-        ui.g = nullptr;
-    }
-    ui.g = new game();
-
+// 把界面状态重置为「刚载入当前关卡」；core 已经在 load_level/next_level 里重置好数据
+void resetViewForLevel() {
     ui.dispBoard = snapBoard(*ui.g->get_board());
     ui.prevGrid = ui.dispBoard;
     ui.sel_r = -1;
@@ -2943,23 +2965,14 @@ void startGame() {
     ui.fxStage = (size_t)-1;
     ui.introT = 0.0;
     ui.comboIdx = 0;
-    ui.pendingValid = false;
     ui.particles.clear();
     ui.rings.clear();
 
-    ui.undoValid = false;
-    ui.undoStr.clear();
-    ui.undoScore = 0;
-    ui.undoLeft = kDiffs[ui.diff].undoLeft;
-
-    ui.startScore = kDiffs[ui.diff].startScore;
-    ui.score = ui.startScore;
-    ui.decayAcc = 0.0;
     ui.scoreDead = false;
     ui.noMove = false;
 
-    ui.scorePeak = ui.startScore;
-    ui.finalScore = ui.startScore;
+    ui.scorePeak = (int)ui.g->get_score();
+    ui.finalScore = ui.scorePeak;
     ui.bestGain = 0;
     ui.totalErased = 0;
     ui.endPraise.clear();
@@ -2974,16 +2987,24 @@ void startGame() {
     ui.hoverGame = -1;
 }
 
-void doUndo() {
-    if (ui.undoLeft <= 0 || !ui.undoValid || ui.animating) return;
-    if (ui.g == nullptr) return;
-    if (!ui.g->get_board()->from_string(ui.undoStr)) return;
+void startGame() {
+    if (ui.g == nullptr) ui.g = new game();
+    ui.g->load_level(ui.levelSel + 1);
+    resetViewForLevel();
+}
 
-    ui.score = ui.undoScore;
-    --ui.undoLeft;
-    ui.undoValid = false;
-    ui.scoreDead = false;
-    ui.noMove = false;
+// 过关后进入下一关（由 core 的 next_level 载入）
+bool startNextLevel() {
+    if (ui.g == nullptr || !ui.g->next_level()) return false;
+    ui.levelSel = ui.g->get_level() - 1;
+    resetViewForLevel();
+    return true;
+}
+
+void doUndo() {
+    if (ui.g == nullptr || ui.animating) return;
+    if (!ui.g->undo()) return;
+
     ui.endPraise.clear();
     ui.banner.life = 0.0;
 
@@ -2999,11 +3020,12 @@ void doUndo() {
     ui.sel_c = -1;
     ui.hintTimer = 0.0;
     ui.hint_r1 = ui.hint_r2 = -1;
+    syncCoreState();
     showToast("已回退一步");
 }
 
 void doHint() {
-    if (ui.animating || ui.scoreDead) return;
+    if (ui.g == nullptr || ui.animating || ui.g->is_over() || ui.g->is_won()) return;
     int r1 = -1, c1 = -1, r2 = -1, c2 = -1;
     if (findMove(r1, c1, r2, c2)) {
         ui.hint_r1 = r1;
@@ -3018,10 +3040,10 @@ void doHint() {
     }
 }
 
-// 点击交换和拖拽交换共用同一入口，保证撤销快照、动画和计分流程一致。
+// 点击交换和拖拽交换共用同一入口；计分/撤销/结束判定全部由 core 完成
 bool startPlayerSwap(int r1, int c1, int r2, int c2) {
     if (ui.g == nullptr) return false;
-    if (ui.animating || ui.introT < 1.0 || ui.scoreDead || ui.noMove)
+    if (ui.animating || ui.introT < 1.0 || ui.g->is_over() || ui.g->is_won())
         return false;
 
     int n = (int)ui.g->get_board()->get_size();
@@ -3031,8 +3053,6 @@ bool startPlayerSwap(int r1, int c1, int r2, int c2) {
     if (std::abs(r1 - r2) + std::abs(c1 - c2) != 1)
         return false;
 
-    ui.pendingUndoStr = ui.g->get_board()->to_string();
-    ui.pendingUndoScore = ui.score;
     ui.prevGrid = snapBoard(*ui.g->get_board());
 
     MoveResult res = ui.g->try_swap_with_events(r1, c1, r2, c2);
@@ -3046,7 +3066,6 @@ bool startPlayerSwap(int r1, int c1, int r2, int c2) {
     ui.tStage = 0.0;
     ui.fxStage = (size_t)-1;
     ui.comboIdx = 0;
-    ui.pendingValid = res.valid;
     ui.animating = true;
     ui.particles.clear();
     ui.rings.clear();
@@ -3174,7 +3193,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (dt > 0.12) dt = 0.12;
             prevTick = now;
 
-            int oldScore = ui.score;
+            int oldScore = ui.g ? (int)ui.g->get_score() : 0;
             bool oldDead = ui.scoreDead;
             bool oldNoMove = ui.noMove;
             bool oldMotion = needsContinuousRepaint();
@@ -3182,7 +3201,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             advanceFrame(dt);
 
             bool newMotion = needsContinuousRepaint();
-            if (oldMotion || newMotion || oldScore != ui.score ||
+            int newScore = ui.g ? (int)ui.g->get_score() : 0;
+            if (oldMotion || newMotion || oldScore != newScore ||
                 oldDead != ui.scoreDead || oldNoMove != ui.noMove) {
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
@@ -3205,8 +3225,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (dragArmed && ui.state == AppState::Game) {
             if ((wp & MK_LBUTTON) == 0) {
                 dragArmed = false;
-            } else if (!dragFired && !ui.animating &&
-                       ui.introT >= 1.0 && !ui.scoreDead && !ui.noMove) {
+            } else if (!dragFired && !ui.animating && ui.g != nullptr &&
+                       ui.introT >= 1.0 && !ui.g->is_over() && !ui.g->is_won() &&
+                       !ui.g->is_dead()) {
                 RECT dcr;
                 GetClientRect(hwnd, &dcr);
                 GameChrome dgc = gameChrome(
@@ -3238,9 +3259,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (ui.state == AppState::Menu) {
             MenuChrome mc = menuChrome(kMenuW, kMenuH);
             int hover = -1;
-            for (int i = 0; i < 3; ++i)
+            int lc = levelCount();
+            for (int i = 0; i < lc; ++i)
                 if (mc.diff[i].has(mx, my)) hover = i;
-            if (mc.start.has(mx, my)) hover = 3;
+            if (mc.start.has(mx, my)) hover = lc;
             if (hover != ui.hoverMenu) {
                 ui.hoverMenu = hover;
                 hoverChanged = true;
@@ -3275,8 +3297,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
         if (ui.state == AppState::Menu) {
             MenuChrome mc = menuChrome(kMenuW, kMenuH);
-            for (int i = 0; i < 3; ++i)
-                if (mc.diff[i].has(mx, my)) ui.diff = i;
+            int lc = levelCount();
+            for (int i = 0; i < lc; ++i)
+                if (mc.diff[i].has(mx, my)) ui.levelSel = i;
 
             if (mc.start.has(mx, my)) {
                 startGame();
@@ -3305,10 +3328,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (gc.undo.has(mx, my)) { doUndo(); InvalidateRect(hwnd, nullptr, FALSE); return 0; }
-        if (gc.restart.has(mx, my)) { startGame(); InvalidateRect(hwnd, nullptr, FALSE); return 0; }
+        if (gc.restart.has(mx, my)) {
+            if (ui.g && ui.g->is_won() && ui.g->get_level() < ui.g->get_level_count())
+                startNextLevel();
+            else
+                startGame();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         if (gc.hint.has(mx, my)) { doHint(); InvalidateRect(hwnd, nullptr, FALSE); return 0; }
 
-        if (ui.animating || ui.introT < 1.0 || ui.scoreDead || ui.noMove) return 0;
+        if (ui.animating || ui.introT < 1.0 || ui.g == nullptr ||
+            ui.g->is_over() || ui.g->is_won() || ui.g->is_dead()) return 0;
 
         int c = (mx - gc.ox) / kCell;
         int r = (my - gc.oy) / kCell;
@@ -3361,6 +3392,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == 'R' || wp == 'r') {
             if (ui.state == AppState::Game) {
                 startGame();
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
+        if (wp == 'N' || wp == 'n') {
+            if (ui.state == AppState::Game && ui.g != nullptr && ui.g->is_won()) {
+                startNextLevel();
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
