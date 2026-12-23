@@ -403,6 +403,8 @@ static void test_level_select_api() {
     const level_cfg& l2 = g.get_level_cfg(2);
     CHECK_EQ(l2.target_score, 800u);
     CHECK_EQ(l2.undo_limit, 3);
+    CHECK(l2.name != nullptr && l2.name[0] != '\0');   // 每关都有名字，菜单拿来当标题
+    CHECK(g.get_level_cfg(g.get_level_count()).name != nullptr);
 
     CHECK_EQ(g.get_level_cfg(0).target_score, 0u);        // 越界夹到第 1 关
     CHECK_EQ(g.get_level_cfg(99).target_score, 6000u);    // 越界夹到最后一关

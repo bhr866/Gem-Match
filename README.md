@@ -27,10 +27,10 @@ ctest --preset debug          # 测试
 | 程序 | 路径 | 说明 |
 |---|---|---|
 | 控制台版 | `build/debug/spring5.exe` | 方向键移动、空格选中/交换、R 重开、ESC 退出 |
-| 图形界面 | `build/debug/src/ui/spring5_ui.exe` | 鼠标点两格交换，带滑动/消除/下落/填充动画；R 重开、ESC 退出 |
+| 图形界面 | `build/debug/src/ui/spring5_ui.exe` | 菜单选 1~5 关；鼠标点击/拖动两格交换，带滑动/消除/下落/填充动画；撤销、提示、重新开始/下一关按钮；R 重开本关、N 下一关、ESC 返回菜单 |
 | 测试 | `build/debug/tests/core_tests.exe` | `ctest --preset debug` 同样会跑 |
 
-图形界面还有两个命令行参数：`--selftest`（跑一次有效交换并打印动画阶段）、`--dump 文件名.bmp`（导出静帧，方便截图存档）。
+图形界面还有命令行参数 `--selftest`（跑一次有效交换并打印动画阶段）。
 
 只要核心（不编译 GUI）：`cmake --preset debug -DBUILD_GUI=OFF`。发布用 `--preset release`。
 
@@ -62,17 +62,20 @@ legacy/             旧作业留档，不参与编译
 
 等级配置在 `src/core/game_loop.cpp` 的 `kLevels[]`，以后加等级往表里加一行：
 
-| 等级 | 开局分 | 每秒扣分 | 步数上限 | 过关分 | 撤销 |
-|---|---|---|---|---|---|
-| 1 | 100 | 10 | 不限 | 无（无限模式） | 无限 |
-| 2 | 100 | 10 | 不限 | 800 | 3 次 |
-| 3 | 100 | 10 | 45 | 1600 | 1 次 |
-| 4 | 100 | 15 | 35 | 2600 | 不允许 |
-| 5 | 100 | 20 | 30 | 6000 | 不允许 |
+| 等级 | 关卡名 | 开局分 | 每秒扣分 | 步数上限 | 过关分 | 撤销 |
+|---|---|---|---|---|---|---|
+| 1 | 第 1 关 | 100 | 10 | 不限 | 无（无限模式） | 无限 |
+| 2 | 第 2 关 | 100 | 10 | 不限 | 800 | 3 次 |
+| 3 | 第 3 关 | 100 | 10 | 45 | 1600 | 1 次 |
+| 4 | 第 4 关 | 100 | 15 | 35 | 2600 | 不允许 |
+| 5 | 第 5 关 | 100 | 20 | 30 | 6000 | 不允许 |
 
-配置字段：`start_score / drain_per_sec / move_limit / target_score / undo_limit`（`undo_limit`：0=不允许，-1=无限）。
+配置字段：`name / start_score / drain_per_sec / move_limit / target_score / undo_limit`（`undo_limit`：0=不允许，-1=无限）。
+
+- **起名**：改 `kLevels[]` 每行第一列的字符串即可，界面菜单标题显示的就是它（名字太长会自动缩字号，建议 4~5 个汉字）。
 
 - **扣的是分数本身**：开局 100，每秒 −10，消除照常加分（所以连消能续命）。
+- 图形界面的关卡菜单、每秒扣分、计分、撤销次数、过关/失败判定全部直接读写 `game` 的接口（`get_level_cfg` / `load_level` / `advance_time` / `undo` / `is_won` / `is_over`），界面里没有自己的一套规则表。
 - 时间推进统一由 `game::advance_time(ms)` 负责：控制台在 `run()` 里按真实经过时间调用，GUI 在 `WM_TIMER` 里调用（`GetTickCount64` 计时）。
 - **过关**：`target_score > 0 && score >= target_score` → `won = true`，按 `N` 进入下一关（`next_level()`）；没有下一关则提示全部通关。
 - **失败**：分数 < 0（`over_reason=1`）或 步数用完仍未达标（`over_reason=2`）→ `over = true`，不再接受交换，按 `R` 重开本关。
@@ -130,7 +133,7 @@ legacy/             旧作业留档，不参与编译
 |---|---|
 | 画棋盘 | `board* b = game->get_board(); b->get_size(); b->gem_at(r,c)`（0=空，1..6 普通，7 洪水） |
 | 选关：关卡总数 | `game->get_level_count()` |
-| 选关：某关配置 | `game->get_level_cfg(lv)` → `level_cfg{start_score, drain_per_sec, move_limit, target_score, undo_limit}` |
+| 选关：某关配置 | `game->get_level_cfg(lv)` → `level_cfg{name, start_score, drain_per_sec, move_limit, target_score, undo_limit}` |
 | 载入某关 | `game->load_level(lv)`（重置棋盘 / 分数 / 步数 / 撤销栈） |
 | 一次交换 | `game->try_swap_with_events(r1,c1,r2,c2)` → `MoveResult{valid, score_delta, combo, stages}`，每阶段带棋盘快照 `grid` |
 | 计时 | `game->advance_time(ms)`（每秒按等级扣分） |
