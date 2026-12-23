@@ -22,6 +22,7 @@ struct game_snapshot {
 
 // 一个等级的配置（数值在 src/core/game_loop.cpp 的 kLevels[] 里，改配置只动那张表）
 struct level_cfg {
+    const char* name;         // 关卡名（菜单卡片标题；起名字只改这里，建议 4 个汉字以内）
     unsigned start_score;     // 开局分数
     unsigned drain_per_sec;   // 每秒扣多少分（0 = 不扣）
     int move_limit;           // 步数上限（0 = 不限）

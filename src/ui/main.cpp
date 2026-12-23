@@ -1664,7 +1664,6 @@ void drawMenu(HDC dc, int w, int h) {
 
     // 关卡卡片：数值全部来自 core 的 get_level_cfg()
     char buf[128];
-    char title[32];
     const int n = levelCount();
     for (int i = 0; i < n; ++i) {
         const Rect& r = mc.diff[i];
@@ -1682,14 +1681,18 @@ void drawMenu(HDC dc, int w, int h) {
 
         const level_cfg& c = ui.g->get_level_cfg(i + 1);
 
-        std::snprintf(title, sizeof(title), "第 %d 关", i + 1);
-        drawTextC(dc, r.x + r.w / 2, r.y + 10, title,
-                  on ? RGB(0xC2, 0x55, 0x3B) : kInkDeep, 19, true);
+        // 关卡名：太长就自动缩字号，保证不超出卡片
+        int nameSize = 19;
+        while (nameSize > 12 && textWidth(dc, c.name, nameSize, true) > r.w - 12) --nameSize;
+        drawTextC(dc, r.x + r.w / 2, r.y + 10, c.name,
+                  on ? RGB(0xC2, 0x55, 0x3B) : kInkDeep, nameSize, true);
 
-        if (c.target_score > 0) std::snprintf(buf, sizeof(buf), "过关 %u", c.target_score);
-        else std::snprintf(buf, sizeof(buf), "无限模式");
+        if (c.target_score > 0)
+            std::snprintf(buf, sizeof(buf), "第%d关·过关%u", i + 1, c.target_score);
+        else
+            std::snprintf(buf, sizeof(buf), "第%d关·无限模式", i + 1);
         drawTextC(dc, r.x + r.w / 2, r.y + 38, buf,
-                  on ? RGB(0xA8, 0x5C, 0x44) : RGB(0x6C, 0x8E, 0x9A), 12, true);
+                  on ? RGB(0xA8, 0x5C, 0x44) : RGB(0x6C, 0x8E, 0x9A), 11, true);
 
         std::snprintf(buf, sizeof(buf), "每秒 -%u", c.drain_per_sec);
         drawTextC(dc, r.x + r.w / 2, r.y + 56, buf, kInkSoft, 11);

@@ -17,12 +17,12 @@ static const unsigned kMaxCascade = 50;
 
 // ===== 等级配置（以后加等级往表里加一行；结构见 game.h 的 level_cfg）=====
 static const level_cfg kLevels[] = {
-    // start  drain  步数  过关分  撤销
-    { 100,     10,    0,      0,      -1 },   // 等级 1：无限模式，可无限撤销
-    { 100,     10,    0,    800,       3 },   // 等级 2：达标 800，最多撤 3 次
-    { 100,     10,   45,   1600,       1 },   // 等级 3：限 45 步，可撤 1 次
-    { 100,     15,   35,   2600,       0 },   // 等级 4：禁止撤销，限 35 步
-    { 100,     20,   30,   6000,       0 },   // 等级 5：更难
+    //  关卡名         start  drain  步数  过关分  撤销
+    { "第 1 关",        100,     10,    0,      0,      -1 },   // 等级 1：无限模式，可无限撤销
+    { "第 2 关",        100,     10,    0,    800,       3 },   // 等级 2：达标 800，最多撤 3 次
+    { "第 3 关",        100,     10,   45,   1600,       1 },   // 等级 3：限 45 步，可撤 1 次
+    { "第 4 关",        100,     15,   35,   2600,       0 },   // 等级 4：禁止撤销，限 35 步
+    { "第 5 关",        100,     20,   30,   6000,       0 },   // 等级 5：更难
 };
 static const int kLevelCount = (int)(sizeof(kLevels) / sizeof(kLevels[0]));
 
@@ -365,7 +365,7 @@ void game::render() {
     // ===== 第一步：HUD（三行，位置固定，棋盘才好算偏移）=====
     const level_cfg& cfg = kLevels[game::level - 1];
     std::printf("方向键移动 · 空格选中/交换 · Z 撤销 · N 下一关 · R 重开 · ESC 退出\n");
-    std::printf("等级 %d  分数 %u", game::level, game::score);
+    std::printf("等级 %d %s  分数 %u", game::level, cfg.name, game::score);
     if (cfg.target_score > 0) std::printf("/%u", cfg.target_score);
     std::printf("  步数 %u", game::moves);
     if (cfg.move_limit > 0) std::printf("/%d", cfg.move_limit);
