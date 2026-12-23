@@ -1,0 +1,2 @@
+// 背景音乐 MP3 资源（RCDATA），随 exe 一起编译分发。
+101 RCDATA "sfx\\bgm.mp3"

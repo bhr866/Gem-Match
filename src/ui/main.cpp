@@ -9,12 +9,14 @@
 #include <gdiplus.h>
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <unordered_map>
 
 #include "game.h"
 #include "events.h"
@@ -272,10 +274,23 @@ std::wstring widen(const char* s) {
     return std::wstring(buf.data());
 }
 
+// 静态文本每帧都会参与排版；缓存 UTF-8 → UTF-16 的结果，避免反复转换。
+const std::wstring& widenCached(const char* s) {
+    static std::wstring empty;
+    if (s == nullptr || *s == '\0') return empty;
+    static std::unordered_map<std::string, std::wstring> cache;
+    auto it = cache.find(s);
+    if (it != cache.end()) return it->second;
+    return cache.emplace(s, widen(s)).first->second;
+}
+
 // ===================== GDI+ 平滑绘制通道 =====================
 // 每帧 WM_PAINT 会把 t_gp 指向帧画布；所有封装图元/文字优先走这里，
 // 从而在高 DPI 缩放下依然是抗锯齿矢量，而不是被放大的点阵。
 Gdiplus::Graphics* t_gp = nullptr;
+
+// 当前定时器周期（16=动画/高频，100=静止/低频），交互时同步成 16。
+DWORD g_timerInterval = 16;
 
 Gdiplus::Color gpColor(COLORREF c, BYTE a = 255) {
     return Gdiplus::Color(a, GetRValue(c), GetGValue(c), GetBValue(c));
@@ -337,6 +352,21 @@ int gpMeasureText(const std::wstring& w, int size, bool bold) {
     return (int)std::ceil(box.Width);
 }
 
+// 带缓存的文字宽度测量：GDI+ MeasureString 每帧做几十次很贵。
+int textWidthCached(const char* s, int size, bool bold) {
+    if (s == nullptr || *s == '\0') return 0;
+    static std::unordered_map<std::string, int> cache;
+    std::string key(s);
+    key += '\x1f';
+    key += std::to_string(size);
+    key += bold ? 'B' : 'R';
+    auto it = cache.find(key);
+    if (it != cache.end()) return it->second;
+    int wd = gpMeasureText(widenCached(s), size, bold);
+    cache.emplace(std::move(key), wd);
+    return wd;
+}
+
 // ===================== 字体缓存 =====================
 struct FontSlot { int size; bool bold; HFONT h; };
 FontSlot g_fonts[20];
@@ -364,13 +394,10 @@ HFONT fontFor(int size, bool bold) {
 }
 
 int textWidth(HDC dc, const char* s, int size, bool bold) {
+    if (t_gp != nullptr) return textWidthCached(s, size, bold);
     HFONT f = fontFor(size, bold);
     HGDIOBJ old = SelectObject(dc, f);
     std::wstring w = widen(s);
-    if (t_gp != nullptr) {
-        SelectObject(dc, old);
-        return gpMeasureText(w, size, bold);
-    }
     SIZE sz;
     sz.cx = 0;
     sz.cy = 0;
@@ -382,7 +409,7 @@ int textWidth(HDC dc, const char* s, int size, bool bold) {
 void drawTextAt(HDC dc, int x, int y, const char* s,
                 COLORREF c, int size, bool bold = false) {
     if (s == nullptr || *s == '\0') return;
-    std::wstring w = widen(s);
+    const std::wstring& w = widenCached(s);
     if (t_gp != nullptr) {
         Gdiplus::SolidBrush br(gpColor(c));
         t_gp->DrawString(w.c_str(), (INT)w.size(), gpFont(size, bold),
@@ -872,6 +899,7 @@ struct MenuChrome {
     Rect panel;
     Rect diff[3];
     Rect start;
+    Rect volSlider;
 };
 
 MenuChrome menuChrome(int w, int h) {
@@ -900,6 +928,12 @@ MenuChrome menuChrome(int w, int h) {
     m.start.y = m.panel.y + 196;
     m.start.w = bw;
     m.start.h = bh;
+
+    // 音量滑块（菜单底部）
+    m.volSlider.w = 320;
+    m.volSlider.h = 26;
+    m.volSlider.x = (w - m.volSlider.w) / 2;
+    m.volSlider.y = 610;
     return m;
 }
 
@@ -909,6 +943,7 @@ struct GameChrome {
     Rect scoreCard;
     Rect statCard;
     Rect undo, restart, hint;
+    Rect volSlider;
 };
 
 GameChrome gameChrome(int w, int h) {
@@ -949,6 +984,12 @@ GameChrome gameChrome(int w, int h) {
 
     g.hint = g.undo;
     g.hint.x = bx + 2 * (bw + gap);
+
+    // 音量滑块（底部按钮上方）
+    g.volSlider.w = 200;
+    g.volSlider.h = 24;
+    g.volSlider.x = (w - g.volSlider.w) / 2;
+    g.volSlider.y = h - kFootH - 40;
     return g;
 }
 
@@ -1178,6 +1219,44 @@ Gdiplus::Bitmap* loadEmbeddedGem(int type) {
     }
     g_gemStream[type] = stream;
     return bitmap;
+}
+
+// 音量图标 PNG（内嵌，菜单音量滑块旁显示）。
+extern "C" const unsigned char* VolumeIconData(unsigned long long* size);
+Gdiplus::Bitmap* g_volumeIcon = nullptr;
+IStream* g_volumeIconStream = nullptr;
+
+Gdiplus::Bitmap* loadVolumeIcon() {
+    if (g_volumeIcon != nullptr) return g_volumeIcon;
+
+    unsigned long long resSize = 0;
+    const unsigned char* resPtr = VolumeIconData(&resSize);
+    if (resPtr == nullptr || resSize == 0) return nullptr;
+
+    IStream* stream = nullptr;
+    if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE,
+                                    reinterpret_cast<LPSTREAM*>(&stream))) ||
+        stream == nullptr) {
+        return nullptr;
+    }
+    ULONG written = 0;
+    HRESULT hr = stream->Write(resPtr, resSize, &written);
+    if (FAILED(hr) || written != resSize) {
+        stream->Release();
+        return nullptr;
+    }
+    LARGE_INTEGER seekPos;
+    seekPos.QuadPart = 0;
+    stream->Seek(seekPos, STREAM_SEEK_SET, nullptr);
+    Gdiplus::Bitmap* bmp = Gdiplus::Bitmap::FromStream(stream);
+    if (bmp == nullptr || bmp->GetLastStatus() != Gdiplus::Ok) {
+        delete bmp;
+        stream->Release();
+        return nullptr;
+    }
+    g_volumeIconStream = stream;
+    g_volumeIcon = bmp;
+    return bmp;
 }
 
 void buildGemSprite(int type) {
@@ -1541,6 +1620,7 @@ void initGemRender() {
         buildGemFastSprite(t);
     }
     buildSparkSprite();
+    loadVolumeIcon();
 }
 
 void shutdownGemRender() {
@@ -1566,21 +1646,175 @@ void shutdownGemRender() {
     g_boardLayer = nullptr;
     g_boardLayerW = g_boardLayerH = 0;
     g_boardLayerScale = 0.0;
+    delete g_volumeIcon;
+    g_volumeIcon = nullptr;
+    if (g_volumeIconStream != nullptr) {
+        g_volumeIconStream->Release();
+        g_volumeIconStream = nullptr;
+    }
     if (g_gdiplusToken != 0) {
         Gdiplus::GdiplusShutdown(g_gdiplusToken);
         g_gdiplusToken = 0;
     }
 }
 
+// ===================== 音效（内嵌 MP3，MCI 播放） =====================
+// MP3 字节由 sfx_assets_embedded.cpp 提供，直接编译进 exe。
+extern "C" const unsigned char* CoinSfxData(unsigned long long* size);
+extern "C" const unsigned char* ButtonSfxData(unsigned long long* size);
+
+typedef const unsigned char* (*SfxDataFn)(unsigned long long*);
+
+struct SfxHandle {
+    wchar_t path[MAX_PATH] = L"";
+    bool ready = false;
+};
+
+SfxHandle g_coinSfx;
+SfxHandle g_buttonSfx;
+SfxHandle g_bgm;
+
+// 全局音量（百分比 0~100）。
+int g_volumePct = 80;
+
+// 把 MP3 字节写到 exe 同目录并用 MCI 打开，返回是否就绪。
+bool initSfxFromData(SfxHandle& h, const unsigned char* data,
+                     unsigned long long size, const wchar_t* filename,
+                     const wchar_t* alias) {
+    if (data == nullptr || size == 0) return false;
+
+    // 写到 exe 同目录（临时目录可能被沙箱/权限拒绝）。
+    wchar_t exePath[MAX_PATH];
+    DWORD exeLen = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    if (exeLen == 0 || exeLen >= MAX_PATH) return false;
+    wchar_t* slash = wcsrchr(exePath, L'\\');
+    if (slash != nullptr) *(slash + 1) = L'\0';
+    wsprintfW(h.path, L"%s%s", exePath, filename);
+
+    HANDLE fh = CreateFileW(h.path, GENERIC_WRITE, 0, nullptr,
+                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (fh == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    BOOL ok = WriteFile(fh, data, (DWORD)size, &written, nullptr);
+    CloseHandle(fh);
+    if (!ok || written != (DWORD)size) {
+        DeleteFileW(h.path);
+        h.path[0] = L'\0';
+        return false;
+    }
+
+    std::wstring cmd = L"open \"";
+    cmd += h.path;
+    cmd += L"\" type mpegvideo alias ";
+    cmd += alias;
+    MCIERROR err = mciSendStringW(cmd.c_str(), nullptr, 0, nullptr);
+    if (err != 0) {
+        cmd = L"open \"";
+        cmd += h.path;
+        cmd += L"\" alias ";
+        cmd += alias;
+        err = mciSendStringW(cmd.c_str(), nullptr, 0, nullptr);
+    }
+    if (err != 0) {
+        DeleteFileW(h.path);
+        h.path[0] = L'\0';
+        return false;
+    }
+    h.ready = true;
+    return true;
+}
+
+// 从 C 数组取字节后走上面的初始化。
+bool initSfx(SfxHandle& h, SfxDataFn getter, const wchar_t* filename,
+             const wchar_t* alias) {
+    unsigned long long size = 0;
+    const unsigned char* data = getter(&size);
+    return initSfxFromData(h, data, size, filename, alias);
+}
+
+void playSfx(const SfxHandle& h, const wchar_t* alias) {
+    if (!h.ready) return;
+    std::wstring stop = L"stop ";
+    stop += alias;
+    std::wstring seek = L"seek ";
+    seek += alias;
+    seek += L" to start";
+    std::wstring play = L"play ";
+    play += alias;
+    mciSendStringW(stop.c_str(), nullptr, 0, nullptr);
+    mciSendStringW(seek.c_str(), nullptr, 0, nullptr);
+    mciSendStringW(play.c_str(), nullptr, 0, nullptr);
+}
+
+void shutdownSfx(SfxHandle& h, const wchar_t* alias) {
+    if (h.ready) {
+        std::wstring close = L"close ";
+        close += alias;
+        mciSendStringW(close.c_str(), nullptr, 0, nullptr);
+        h.ready = false;
+    }
+    if (h.path[0] != L'\0') {
+        DeleteFileW(h.path);
+        h.path[0] = L'\0';
+    }
+}
+
+void initCoinSfx() { initSfx(g_coinSfx, CoinSfxData, L"spring5_coin_sfx.mp3", L"coin_sfx"); }
+void playCoinSfx() { playSfx(g_coinSfx, L"coin_sfx"); }
+void shutdownCoinSfx() { shutdownSfx(g_coinSfx, L"coin_sfx"); }
+
+void initButtonSfx() { initSfx(g_buttonSfx, ButtonSfxData, L"spring5_button_sfx.mp3", L"button_sfx"); }
+void playButtonSfx() { playSfx(g_buttonSfx, L"button_sfx"); }
+void shutdownButtonSfx() { shutdownSfx(g_buttonSfx, L"button_sfx"); }
+
+// ===================== 背景音乐（RCDATA 资源，循环播放） =====================
+// 背景音乐 7.67MB，用 bgm.rc 的 RCDATA 资源内嵌（windres 编译，避免超大 C++ 数组）。
+const unsigned char* loadBgmResource(unsigned long long* size) {
+    HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(101), MAKEINTRESOURCEW(10));
+    if (res == nullptr) return nullptr;
+    HGLOBAL hg = LoadResource(nullptr, res);
+    if (hg == nullptr) return nullptr;
+    if (size != nullptr) *size = (unsigned long long)SizeofResource(nullptr, res);
+    return (const unsigned char*)LockResource(hg);
+}
+
+void initBgm() {
+    unsigned long long size = 0;
+    const unsigned char* data = loadBgmResource(&size);
+    initSfxFromData(g_bgm, data, size, L"spring5_bgm.mp3", L"bgm");
+}
+
+void playBgm() {
+    if (!g_bgm.ready) return;
+    mciSendStringW(L"play bgm repeat", nullptr, 0, nullptr);
+}
+
+void shutdownBgm() { shutdownSfx(g_bgm, L"bgm"); }
+
+// ===================== 音量（MCI setaudio，0~1000） =====================
+void setVolume(int pct) {
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    g_volumePct = pct;
+    int mciVol = pct * 10;
+    wchar_t cmd[64];
+    wsprintfW(cmd, L"setaudio coin_sfx volume to %d", mciVol);
+    mciSendStringW(cmd, nullptr, 0, nullptr);
+    wsprintfW(cmd, L"setaudio button_sfx volume to %d", mciVol);
+    mciSendStringW(cmd, nullptr, 0, nullptr);
+    wsprintfW(cmd, L"setaudio bgm volume to %d", mciVol);
+    mciSendStringW(cmd, nullptr, 0, nullptr);
+}
+
 // ===================== 动画阶段工具 =====================
 double stageDuration(Stage::Type t) {
     switch (t) {
-    case Stage::SWAP:   return 0.20;
-    case Stage::ERASE:  return 0.20;
-    case Stage::DROP:   return 0.28;
-    case Stage::REFILL: return 0.30;
+    case Stage::SWAP:   return 0.15;
+    case Stage::ERASE:  return 0.16;
+    case Stage::DROP:   return 0.20;
+    case Stage::REFILL: return 0.20;
     }
-    return 0.16;
+    return 0.15;
 }
 
 struct Drop { int col, fromR, toR; };
@@ -1637,6 +1871,30 @@ void drawButtonBase(HDC dc, const Rect& r, const char* label,
 
     drawTextC(dc, (x0 + x1) / 2, (y0 + y1) / 2 - 14,
               label, txt, solid ? 22 : 18, true);
+}
+
+// 音量滑块（菜单和游戏共用）：图标 + 轨道 + 圆点 + 百分比。
+void drawVolumeSlider(HDC dc, const Rect& vs) {
+    if (t_gp != nullptr && g_volumeIcon != nullptr) {
+        const int isz = 22;
+        Gdiplus::Rect dest(vs.x - 34, vs.y + 1, isz, isz);
+        t_gp->DrawImage(g_volumeIcon, dest, 0, 0,
+                        (Gdiplus::REAL)g_volumeIcon->GetWidth(),
+                        (Gdiplus::REAL)g_volumeIcon->GetHeight(),
+                        Gdiplus::UnitPixel);
+    } else {
+        drawTextC(dc, vs.x - 34, vs.y + 4, "音量", kInkSoft, 14);
+    }
+    fillRound(dc, vs.x, vs.y + 9, vs.x + vs.w, vs.y + 17, 4, RGB(0xD8, 0xE4, 0xE6));
+    int fw = (int)(vs.w * g_volumePct / 100.0);
+    if (fw > 4)
+        fillRound(dc, vs.x, vs.y + 9, vs.x + fw, vs.y + 17, 4, kCoral);
+    int kx = vs.x + (int)(vs.w * g_volumePct / 100.0);
+    fillEllipse(dc, kx - 9, vs.y + 4, kx + 9, vs.y + 22, RGB(0xFF, 0xFF, 0xFF));
+    strokeRound(dc, kx - 9, vs.y + 4, kx + 9, vs.y + 22, 9, kCoral, 2);
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%d%%", g_volumePct);
+    drawTextC(dc, vs.x + vs.w + 34, vs.y + 4, buf, kInkSoft, 14);
 }
 
 void drawMenu(HDC dc, int w, int h) {
@@ -1706,6 +1964,9 @@ void drawMenu(HDC dc, int w, int h) {
     drawTextC(dc, w / 2, ry + 46, buf, RGB(0x3C, 0x6E, 0x7C), 14);
     drawTextC(dc, w / 2, ry + 69, "游戏内可撤销、可提示，海风会帮你找路",
               RGB(0x6C, 0x96, 0xA0), 13);
+
+    // 音量滑块
+    drawVolumeSlider(dc, mc.volSlider);
 
     // 底部操作提示
     drawTextC(dc, w / 2, h - 62, "鼠标点击操作 · R 重开 · ESC 返回",
@@ -2284,8 +2545,8 @@ void drawFloats(HDC dc) {
             pop = 0.72 + 0.28 * ease;
         }
 
-        std::wstring text = widen(f.text.c_str());
-        int wd = gpMeasureText(text, f.size, true);
+        int wd = textWidthCached(f.text.c_str(), f.size, true);
+        const std::wstring& text = widenCached(f.text.c_str());
         BYTE a = (BYTE)(255.0 * alpha);
         BYTE shadowA = (BYTE)(150.0 * alpha);
 
@@ -2341,8 +2602,8 @@ void drawBanner(const GameChrome& gc) {
 
     int cx = gc.ox + gc.n * kCell / 2;
     int cy = gc.oy + gc.n * kCell / 2 - 8;
-    int titleW = gpMeasureText(widen(b.title.c_str()), 30, true);
-    int subW = b.sub.empty() ? 0 : gpMeasureText(widen(b.sub.c_str()), 14, true);
+    int titleW = textWidthCached(b.title.c_str(), 30, true);
+    int subW = b.sub.empty() ? 0 : textWidthCached(b.sub.c_str(), 14, true);
     int pw = (std::max)(260, (std::max)(titleW, subW) + 72);
     int ph = b.sub.empty() ? 78 : 96;
 
@@ -2503,18 +2764,122 @@ void drawOverlay(HDC dc, const GameChrome& gc) {
     drawTextC(dc, cx, cy + 52, "R 重开 · ESC 返回菜单", RGB(0x8F, 0xAB, 0xB2), 12);
 }
 
+// ===================== 游戏静态层缓存 =====================
+// 背景 + 棋盘底板 + HUD + 底部按钮在对局中很少变化（只有分数/步数/撤销/
+// 悬停等状态变化时重建）。把它们一次性烘焙进物理分辨率位图，动画期间
+// 每帧只需要一次 BitBlt + 画宝石/特效，而不是几十个 GDI+ 圆角、渐变和文字。
+uint64_t sceneHashAdd(uint64_t h, uint64_t v) {
+    h ^= v;
+    h *= 1099511628211ull;
+    return h;
+}
+
+struct SceneCache {
+    HDC dc = nullptr;
+    HBITMAP bmp = nullptr;
+    HGDIOBJ oldBmp = nullptr;
+    int w = 0, h = 0, pw = 0, ph = 0;
+    double scale = 0.0;
+    uint64_t key = 0;
+    bool built = false;
+};
+SceneCache g_scene;
+
+void destroySceneCache() {
+    if (g_scene.dc != nullptr) {
+        if (g_scene.oldBmp != nullptr) SelectObject(g_scene.dc, g_scene.oldBmp);
+        DeleteDC(g_scene.dc);
+        g_scene.dc = nullptr;
+    }
+    if (g_scene.bmp != nullptr) {
+        DeleteObject(g_scene.bmp);
+        g_scene.bmp = nullptr;
+    }
+    g_scene.oldBmp = nullptr;
+    g_scene.built = false;
+}
+
+uint64_t gameSceneKey(int w, int h, int pw, int ph) {
+    uint64_t k = 1469598103934665603ull;
+    k = sceneHashAdd(k, (uint64_t)(uint32_t)w);
+    k = sceneHashAdd(k, (uint64_t)(uint32_t)h);
+    k = sceneHashAdd(k, (uint64_t)(uint32_t)pw);
+    k = sceneHashAdd(k, (uint64_t)(uint32_t)ph);
+    k = sceneHashAdd(k, (uint64_t)(long long)(g_scale * 1000.0 + 0.5));
+    k = sceneHashAdd(k, (uint64_t)(uint32_t)(ui.hoverGame + 2));
+    k = sceneHashAdd(k, (uint64_t)(uint32_t)ui.score);
+    k = sceneHashAdd(k, (uint64_t)(uint32_t)ui.startScore);
+    k = sceneHashAdd(k, (uint64_t)(ui.scoreDead ? 1 : 0));
+    k = sceneHashAdd(k, (uint64_t)(ui.g ? ui.g->get_moves() : 0u));
+    k = sceneHashAdd(k, (uint64_t)(ui.g ? ui.g->get_max_combo() : 0u));
+    k = sceneHashAdd(k, (uint64_t)(uint32_t)ui.undoLeft);
+    k = sceneHashAdd(k, (uint64_t)(ui.undoValid ? 1 : 0));
+    k = sceneHashAdd(k, (uint64_t)(uintptr_t)ui.g);
+    return k;
+}
+
+void ensureGameScene(HDC ref, int w, int h, int pw, int ph) {
+    uint64_t key = gameSceneKey(w, h, pw, ph);
+    if (g_scene.built && g_scene.key == key &&
+        g_scene.w == w && g_scene.h == h &&
+        g_scene.pw == pw && g_scene.ph == ph &&
+        g_scene.scale == g_scale) {
+        return;
+    }
+
+    if (g_scene.dc == nullptr || g_scene.pw != pw || g_scene.ph != ph) {
+        destroySceneCache();
+        g_scene.dc = CreateCompatibleDC(ref);
+        g_scene.bmp = CreateCompatibleBitmap(ref, pw, ph);
+        g_scene.oldBmp = SelectObject(g_scene.dc, g_scene.bmp);
+        g_scene.pw = pw;
+        g_scene.ph = ph;
+    }
+
+    ensureBackdrop(ref, w, h, pw, ph);
+    BitBlt(g_scene.dc, 0, 0, pw, ph, g_bg.dc, 0, 0, SRCCOPY);
+
+    SetMapMode(g_scene.dc, MM_ANISOTROPIC);
+    SetWindowExtEx(g_scene.dc, w, h, nullptr);
+    SetViewportExtEx(g_scene.dc, pw, ph, nullptr);
+
+    {
+        Gdiplus::Graphics sceneGp(g_scene.dc);
+        sceneGp.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        sceneGp.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        sceneGp.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+        sceneGp.SetInterpolationMode(Gdiplus::InterpolationModeBilinear);
+
+        Gdiplus::Graphics* saved = t_gp;
+        t_gp = &sceneGp;
+
+        GameChrome gc = gameChrome(w, h);
+        drawBoardLayer(g_scene.dc, gc);
+        drawHud(g_scene.dc, gc, h);
+        drawFootButtons(g_scene.dc, gc);
+
+        t_gp = saved;
+    }
+    SetMapMode(g_scene.dc, MM_TEXT);
+
+    g_scene.w = w;
+    g_scene.h = h;
+    g_scene.scale = g_scale;
+    g_scene.key = key;
+    g_scene.built = true;
+}
+
 void drawGame(HDC dc, int w, int h) {
+    // 静态层（背景+棋盘底板+HUD+底部按钮）已由 ensureGameScene 画好并
+    // BitBlt 到帧缓冲；这里只画会动的宝石、特效和浮层。
     GameChrome gc = gameChrome(w, h);
-    drawBoardLayer(dc, gc);
-    // 整帧共用 WM_PAINT 里创建的 GDI+ 抗锯齿画布（t_gp）
     drawGrid(dc, gc);
     drawParticles();
     drawBanner(gc);
-    drawHud(dc, gc, h);
-    drawFootButtons(dc, gc);
     drawToast(dc, gc);
     drawFloats(dc);
     drawOverlay(dc, gc);
+    drawVolumeSlider(dc, gc.volSlider);
 }
 
 // ===================== 帧合成 =====================
@@ -2578,6 +2943,7 @@ void awardErase(const Stage& st) {
     ui.scorePeak = (std::max)(ui.scorePeak, ui.score);
     ui.bestGain = (std::max)(ui.bestGain, gain);
     ui.totalErased += cells;
+    playCoinSfx();
 
     bool specialClear = false;
     for (const auto& p : st.cells) {
@@ -3041,6 +3407,9 @@ bool startPlayerSwap(int r1, int c1, int r2, int c2) {
 
     if (res.stages.empty()) return false;
 
+    // 交换动作发生（无论是否形成消除）就播放按钮音效。
+    playButtonSfx();
+
     ui.move = res;
     ui.curStage = 0;
     ui.tStage = 0.0;
@@ -3124,9 +3493,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             bufferH = ph;
         }
 
-        // 静态海边背景本身就是物理分辨率，先 1:1 拷贝，避免每帧缩放。
-        ensureBackdrop(memDC, w, h, pw, ph);
-        BitBlt(memDC, 0, 0, pw, ph, g_bg.dc, 0, 0, SRCCOPY);
+        // 游戏状态用「静态场景缓存」：背景 + 棋盘底板 + HUD + 底部按钮一次性
+        // 烘焙；动画时只重新绘制宝石和特效，避免每帧几十个 GDI+ 路径和文字测量。
+        if (ui.state == AppState::Game) {
+            ensureGameScene(memDC, w, h, pw, ph);
+            BitBlt(memDC, 0, 0, pw, ph, g_scene.dc, 0, 0, SRCCOPY);
+        } else {
+            ensureBackdrop(memDC, w, h, pw, ph);
+            BitBlt(memDC, 0, 0, pw, ph, g_bg.dc, 0, 0, SRCCOPY);
+        }
 
         // 之后所有 GDI 绘制都用逻辑坐标，由映射模式放大到物理分辨率。
         // 不用世界变换：FillRect 等矩形函数对世界变换支持不一致。
@@ -3188,11 +3563,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
 
             // 有动画/特效时 60Hz；静止对局只保留低频积分衰减检测。
-            static DWORD timerInterval = 16;
             DWORD wantInterval = (oldMotion || newMotion) ? 16u : 100u;
-            if (wantInterval != timerInterval) {
-                timerInterval = wantInterval;
-                SetTimer(hwnd, kTimerId, timerInterval, nullptr);
+            if (wantInterval != g_timerInterval) {
+                g_timerInterval = wantInterval;
+                SetTimer(hwnd, kTimerId, g_timerInterval, nullptr);
+                if (g_timerInterval == 16u) prevTick = 0;
             }
         }
         return 0;
@@ -3200,6 +3575,28 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSEMOVE: {
         int mx = (int)((short)LOWORD(lp) / g_scale + 0.5);
         int my = (int)((short)HIWORD(lp) / g_scale + 0.5);
+
+        // 菜单里按住左键拖动音量滑块。
+        if (ui.state == AppState::Menu && (wp & MK_LBUTTON)) {
+            MenuChrome mc = menuChrome(kMenuW, kMenuH);
+            if (mc.volSlider.has(mx, my)) {
+                int pct = (int)((mx - mc.volSlider.x) * 100 / mc.volSlider.w);
+                setVolume(pct);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+        }
+        // 游戏里按住左键拖动音量滑块。
+        if (ui.state == AppState::Game && (wp & MK_LBUTTON)) {
+            RECT cr;
+            GetClientRect(hwnd, &cr);
+            GameChrome gc = gameChrome((int)(cr.right / g_scale + 0.5),
+                                       (int)(cr.bottom / g_scale + 0.5));
+            if (gc.volSlider.has(mx, my)) {
+                int pct = (int)((mx - gc.volSlider.x) * 100 / gc.volSlider.w);
+                setVolume(pct);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+        }
 
         // 按住宝石向相邻方向拖动超过阈值时直接交换，不必严格点中第二颗。
         if (dragArmed && ui.state == AppState::Game) {
@@ -3227,8 +3624,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
                     dragFired = true;
                     if (startPlayerSwap(dragR, dragC, tr, tc)) {
+                        prevTick = 0;
+                        g_timerInterval = 16u;
                         SetTimer(hwnd, kTimerId, 16, nullptr);
                         InvalidateRect(hwnd, nullptr, FALSE);
+                        UpdateWindow(hwnd);
                     }
                 }
             }
@@ -3262,7 +3662,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 SetCursor(LoadCursorA(nullptr, hover >= 0 ? IDC_HAND : IDC_ARROW));
             }
         }
-        if (hoverChanged) InvalidateRect(hwnd, nullptr, FALSE);
+        if (hoverChanged) {
+            InvalidateRect(hwnd, nullptr, FALSE);
+            UpdateWindow(hwnd);
+        }
         return 0;
     }
 
@@ -3270,19 +3673,41 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         int mx = (int)((short)LOWORD(lp) / g_scale + 0.5);
         int my = (int)((short)HIWORD(lp) / g_scale + 0.5);
 
-        // 任何点击都立即恢复高频计时，避免空闲降频后按钮/交换慢半拍。
-        SetTimer(hwnd, kTimerId, 16, nullptr);
+        // 任何点击都立即恢复高频计时，并重置帧时间基准，避免空闲降频后
+        // 动画第一帧拿到过大的 dt 而跳帧。
+        prevTick = 0;
+        if (g_timerInterval != 16u) {
+            g_timerInterval = 16u;
+            SetTimer(hwnd, kTimerId, 16, nullptr);
+        }
 
         if (ui.state == AppState::Menu) {
             MenuChrome mc = menuChrome(kMenuW, kMenuH);
+            bool diffChanged = false;
             for (int i = 0; i < 3; ++i)
-                if (mc.diff[i].has(mx, my)) ui.diff = i;
+                if (mc.diff[i].has(mx, my) && ui.diff != i) {
+                    ui.diff = i;
+                    diffChanged = true;
+                }
+            if (diffChanged) {
+                InvalidateRect(hwnd, nullptr, FALSE);
+                UpdateWindow(hwnd);
+            }
+
+            if (mc.volSlider.has(mx, my)) {
+                int pct = (int)((mx - mc.volSlider.x) * 100 / mc.volSlider.w);
+                setVolume(pct);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                UpdateWindow(hwnd);
+                return 0;
+            }
 
             if (mc.start.has(mx, my)) {
                 startGame();
                 ui.state = AppState::Game;
                 setClientSize(hwnd, kGameW, kGameH);
                 InvalidateRect(hwnd, nullptr, FALSE);
+                UpdateWindow(hwnd);
             }
             return 0;
         }
@@ -3302,11 +3727,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             setClientSize(hwnd, kMenuW, kMenuH);
             SetCursor(LoadCursorA(nullptr, IDC_ARROW));
             InvalidateRect(hwnd, nullptr, FALSE);
+            UpdateWindow(hwnd);
             return 0;
         }
-        if (gc.undo.has(mx, my)) { doUndo(); InvalidateRect(hwnd, nullptr, FALSE); return 0; }
-        if (gc.restart.has(mx, my)) { startGame(); InvalidateRect(hwnd, nullptr, FALSE); return 0; }
-        if (gc.hint.has(mx, my)) { doHint(); InvalidateRect(hwnd, nullptr, FALSE); return 0; }
+        if (gc.undo.has(mx, my)) { doUndo(); InvalidateRect(hwnd, nullptr, FALSE); UpdateWindow(hwnd); return 0; }
+        if (gc.restart.has(mx, my)) { startGame(); InvalidateRect(hwnd, nullptr, FALSE); UpdateWindow(hwnd); return 0; }
+        if (gc.hint.has(mx, my)) { doHint(); InvalidateRect(hwnd, nullptr, FALSE); UpdateWindow(hwnd); return 0; }
+        if (gc.volSlider.has(mx, my)) {
+            int pct = (int)((mx - gc.volSlider.x) * 100 / gc.volSlider.w);
+            setVolume(pct);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            UpdateWindow(hwnd);
+            return 0;
+        }
 
         if (ui.animating || ui.introT < 1.0 || ui.scoreDead || ui.noMove) return 0;
 
@@ -3333,9 +3766,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             ui.sel_c = c;
         }
 
-        // 点击后立即恢复高频定时器；若没有动画，下一帧会自动降回低频。
-        SetTimer(hwnd, kTimerId, 16, nullptr);
+        // 点击后立即恢复高频定时器并立刻重绘；若没有动画，下一帧会自动降回低频。
+        prevTick = 0;
+        if (g_timerInterval != 16u) {
+            g_timerInterval = 16u;
+            SetTimer(hwnd, kTimerId, 16, nullptr);
+        }
         InvalidateRect(hwnd, nullptr, FALSE);
+        UpdateWindow(hwnd);
         return 0;
     }
 
@@ -3353,6 +3791,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 ui.hoverMenu = -1;
                 setClientSize(hwnd, kMenuW, kMenuH);
                 InvalidateRect(hwnd, nullptr, FALSE);
+                UpdateWindow(hwnd);
             } else {
                 DestroyWindow(hwnd);
             }
@@ -3361,8 +3800,23 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == 'R' || wp == 'r') {
             if (ui.state == AppState::Game) {
                 startGame();
+                prevTick = 0;
+                if (g_timerInterval != 16u) {
+                    g_timerInterval = 16u;
+                    SetTimer(hwnd, kTimerId, 16, nullptr);
+                }
                 InvalidateRect(hwnd, nullptr, FALSE);
+                UpdateWindow(hwnd);
             }
+            return 0;
+        }
+        if (wp == VK_PRIOR || wp == VK_NEXT) {   // PageUp / PageDown 调音量
+            setVolume(g_volumePct + (wp == VK_PRIOR ? 10 : -10));
+            char volBuf[32];
+            std::snprintf(volBuf, sizeof(volBuf), "音量 %d%%", g_volumePct);
+            showToast(volBuf);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            UpdateWindow(hwnd);
             return 0;
         }
         return 0;
@@ -3415,6 +3869,11 @@ int main(int argc, char** argv) {
     ui.prevGrid = ui.dispBoard;
     initGulls();
     initGemRender();
+    initCoinSfx();
+    initButtonSfx();
+    initBgm();
+    setVolume(g_volumePct);   // 应用默认音量
+    playBgm();
 
     HINSTANCE hinst = GetModuleHandleW(nullptr);
 
@@ -3460,6 +3919,9 @@ int main(int argc, char** argv) {
     timeEndPeriod(1);
     delete ui.g;
     ui.g = nullptr;
+    shutdownCoinSfx();
+    shutdownButtonSfx();
+    shutdownBgm();
     shutdownGemRender();
     return 0;
 }
