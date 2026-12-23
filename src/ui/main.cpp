@@ -31,7 +31,7 @@ constexpr int kMenuH  = 780;   // 主菜单客户区高
 constexpr int kGameW  = 660;   // 游戏客户区宽
 constexpr int kGameH  = 800;   // 游戏客户区高
 constexpr UINT_PTR kTimerId = 1;
-constexpr UINT kFrameMs = 8;    // 动画帧间隔：约 120 FPS（原 16ms ≈ 60 FPS；可改 4 ≈ 250 FPS）
+UINT g_frameMs = 16;            // 动画帧间隔：启动时按显示器刷新率自动设置（60Hz→16ms≈62fps）
 constexpr UINT kIdleMs = 100;   // 静止时的低频定时器（只用来检测每秒扣分）
 
 // 系统显示缩放（如 200% 时为 2.0）。程序按逻辑坐标布局，
@@ -67,6 +67,22 @@ void enableHighDpi() {
         g_scale = dpi > 0 ? (double)dpi / 96.0 : 1.0;
         if (g_scale < 1.0) g_scale = 1.0;
         ReleaseDC(nullptr, scr);
+    }
+}
+
+// 按显示器当前刷新率决定动画帧间隔：60Hz→16ms、120Hz→8ms、144Hz→6ms、240Hz→4ms。
+// 渲染再快，屏幕每秒也只能显示刷新率那么多张，所以跟着刷新率走最合适。
+// 注意：必须在 enableHighDpi() 之后调用，并且依赖 timeBeginPeriod(1) 的 1ms 定时精度。
+void detectFrameInterval() {
+    DEVMODEA dm;
+    std::memset(&dm, 0, sizeof(dm));
+    dm.dmSize = sizeof(dm);
+    if (EnumDisplaySettingsA(nullptr, ENUM_CURRENT_SETTINGS, &dm) &&
+        dm.dmDisplayFrequency > 1) {
+        int ms = (int)(1000.0 / (double)dm.dmDisplayFrequency);
+        if (ms < 4) ms = 4;    // 再高意义不大，封顶约 250 FPS
+        if (ms > 16) ms = 16;  // 至少 60 FPS
+        g_frameMs = (UINT)ms;
     }
 }
 
@@ -3188,7 +3204,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kTimerId) {
             DWORD now = GetTickCount();
             double dt = (prevTick == 0)
-                            ? (double)kFrameMs / 1000.0
+                            ? (double)g_frameMs / 1000.0
                             : (double)(now - prevTick) / 1000.0;
             // 空闲定时器为 100ms；只限制极端卡顿后的动画跳变，
             // 不能把正常的空闲计时间隔截断，否则积分衰减会变慢。
@@ -3210,8 +3226,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
 
             // 有动画/特效时 60Hz；静止对局只保留低频积分衰减检测。
-            static DWORD timerInterval = kFrameMs;
-            DWORD wantInterval = (oldMotion || newMotion) ? kFrameMs : kIdleMs;
+            static DWORD timerInterval = g_frameMs;
+            DWORD wantInterval = (oldMotion || newMotion) ? g_frameMs : kIdleMs;
             if (wantInterval != timerInterval) {
                 timerInterval = wantInterval;
                 SetTimer(hwnd, kTimerId, timerInterval, nullptr);
@@ -3250,7 +3266,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
                     dragFired = true;
                     if (startPlayerSwap(dragR, dragC, tr, tc)) {
-                        SetTimer(hwnd, kTimerId, kFrameMs, nullptr);
+                        SetTimer(hwnd, kTimerId, g_frameMs, nullptr);
                         InvalidateRect(hwnd, nullptr, FALSE);
                     }
                 }
@@ -3295,7 +3311,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         int my = (int)((short)HIWORD(lp) / g_scale + 0.5);
 
         // 任何点击都立即恢复高频计时，避免空闲降频后按钮/交换慢半拍。
-        SetTimer(hwnd, kTimerId, kFrameMs, nullptr);
+        SetTimer(hwnd, kTimerId, g_frameMs, nullptr);
 
         if (ui.state == AppState::Menu) {
             MenuChrome mc = menuChrome(kMenuW, kMenuH);
@@ -3367,7 +3383,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
 
         // 点击后立即恢复高频定时器；若没有动画，下一帧会自动降回低频。
-        SetTimer(hwnd, kTimerId, kFrameMs, nullptr);
+        SetTimer(hwnd, kTimerId, g_frameMs, nullptr);
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
@@ -3446,6 +3462,7 @@ int runSelfTest() {
 
 int main(int argc, char** argv) {
     enableHighDpi();
+    detectFrameInterval();
 
     if (argc >= 2 && std::strcmp(argv[1], "--selftest") == 0)
         return runSelfTest();
@@ -3488,7 +3505,7 @@ int main(int argc, char** argv) {
     ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
     timeBeginPeriod(1);
-    SetTimer(hwnd, kTimerId, kFrameMs, nullptr);
+    SetTimer(hwnd, kTimerId, g_frameMs, nullptr);
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
