@@ -4,6 +4,12 @@
 #include "board.h"
 #include "events.h"
 
+// ===== 计分规则常量（core 与界面共用，改数值只动这里）=====
+constexpr unsigned kPerGem = 10;        // 每消掉一格的基础分
+constexpr unsigned kSpecialBonus = 50;  // L/T/十字 每组额外奖励
+constexpr unsigned kFloodBonus = 100;   // 洪水组每组额外奖励
+// 连击倍率：第 k 轮得分 = (格数 × kPerGem + 形状奖励) × k
+
 // 撤销快照：一次有效交换之前的完整状态（压进撤销栈）
 struct game_snapshot {
     board b;
@@ -16,6 +22,7 @@ struct game_snapshot {
 
 // 一个等级的配置（数值在 src/core/game_loop.cpp 的 kLevels[] 里，改配置只动那张表）
 struct level_cfg {
+    const char* name;         // 关卡名（菜单卡片标题；起名字只改这里，建议 4 个汉字以内）
     unsigned start_score;     // 开局分数
     unsigned drain_per_sec;   // 每秒扣多少分（0 = 不扣）
     int move_limit;           // 步数上限（0 = 不限）
@@ -68,6 +75,7 @@ class game {
     // ===== 等级 / 撤销 =====
     void load_level(int lv);   // 载入等级：重置棋盘、分数、撤销栈（UI 选关就调这个）
     bool undo();               // 撤销最近一次有效交换
+    bool can_undo() const;     // 当前能不能撤销（界面用来决定按钮是否可点）
     bool next_level();         // 过关后进入下一关；没有下一关返回 false
     int get_level_count() const;                 // 一共有几关
     const level_cfg& get_level_cfg(int lv) const; // 第 lv 关的配置（lv 从 1 开始，越界会被夹住）
